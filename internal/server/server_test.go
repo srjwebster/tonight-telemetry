@@ -21,6 +21,7 @@ func TestOriginAllowlist(t *testing.T) {
 		"",
 		"https://tonightintheverse.com",
 		"https://www.tonightintheverse.com",
+		"https://tonightintheverse.srjwebster.com",
 		"http://localhost:8000",
 		"http://127.0.0.1:5173",
 		"http://verse-compass.49.12.67.95.sslip.io",
@@ -34,6 +35,7 @@ func TestOriginAllowlist(t *testing.T) {
 
 	denied := []string{
 		"http://tonightintheverse.com",
+		"http://tonightintheverse.srjwebster.com",
 		"https://evil.example.net",
 		"not-a-url",
 	}

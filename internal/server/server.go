@@ -66,7 +66,7 @@ func (s *Server) OriginAllowed(origin string) bool {
 	if host == "localhost" || host == "127.0.0.1" {
 		return true
 	}
-	if u.Scheme == "https" && (host == "tonightintheverse.com" || strings.HasSuffix(host, ".tonightintheverse.com")) {
+	if u.Scheme == "https" && (host == "tonightintheverse.com" || strings.HasSuffix(host, ".tonightintheverse.com") || host == "tonightintheverse.srjwebster.com") {
 		return true
 	}
 	if strings.HasSuffix(host, ".sslip.io") {
