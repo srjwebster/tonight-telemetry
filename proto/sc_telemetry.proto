@@ -1,0 +1,154 @@
+// Read-only subset of Star Citizen's local telemetry schema (sc.game.telemetry.v1),
+// matching 4.10.x LIVE and 5.0 PTU build 13273298+. Unused fields are ignored by proto3.
+syntax = "proto3";
+
+package sc.game.telemetry.v1;
+
+option go_package = "github.com/srjwebster/tonight-telemetry/gen;telemetryv1";
+
+service GameTelemetryService {
+  rpc TelemetryStream (TelemetryStreamRequest) returns (stream TelemetryStreamResponse);
+}
+
+message TelemetryStreamRequest {}
+
+message TelemetryStreamResponse {
+  FrameHeader header = 1;
+  reserved 2;
+  VehicleFrame vehicle = 3;
+  // Field 4 = weapons, 5 = events, 7 = force_feedback, 8 = turret (ignored by this helper)
+  ActorFrame actor = 6;
+  GameFrame game = 9;
+}
+
+message FrameHeader {
+  uint64 sequence = 1;
+  int64 game_time_unix_ms = 2;
+}
+
+enum VehicleType {
+  VEHICLE_TYPE_UNSPECIFIED = 0;
+  VEHICLE_TYPE_SPACESHIP = 1;
+  VEHICLE_TYPE_GROUND = 2;
+  VEHICLE_TYPE_GRAVLEV = 3;
+  VEHICLE_TYPE_BOAT = 4;
+}
+
+enum ActorLocomotionState {
+  ACTOR_LOCOMOTION_STATE_UNSPECIFIED = 0;
+  ACTOR_LOCOMOTION_STATE_ON_FOOT = 1;
+  ACTOR_LOCOMOTION_STATE_EVA = 2;
+  ACTOR_LOCOMOTION_STATE_SEATED = 3;
+}
+
+enum ActorCrewRole {
+  ACTOR_CREW_ROLE_UNSPECIFIED = 0;
+  ACTOR_CREW_ROLE_PILOT = 1;
+  ACTOR_CREW_ROLE_GUNNER = 2;
+  ACTOR_CREW_ROLE_CREW = 3;
+}
+
+enum ActorOperatorMode {
+  ACTOR_OPERATOR_MODE_UNSPECIFIED = 0;
+  ACTOR_OPERATOR_MODE_INACTIVE = 1;
+  ACTOR_OPERATOR_MODE_FLIGHT = 2;
+  ACTOR_OPERATOR_MODE_COMBAT = 3;
+  ACTOR_OPERATOR_MODE_TURRET = 4;
+  ACTOR_OPERATOR_MODE_MISSILE = 5;
+  ACTOR_OPERATOR_MODE_SCANNING = 6;
+  ACTOR_OPERATOR_MODE_MINING = 7;
+  ACTOR_OPERATOR_MODE_QUANTUM_NAVIGATION = 8;
+  ACTOR_OPERATOR_MODE_REFUEL = 9;
+  ACTOR_OPERATOR_MODE_SALVAGE = 11;
+}
+
+enum QuantumTravelState {
+  QUANTUM_TRAVEL_STATE_UNSPECIFIED = 0;
+  QUANTUM_TRAVEL_STATE_OFF = 1;
+  QUANTUM_TRAVEL_STATE_IDLE = 2;
+  QUANTUM_TRAVEL_STATE_ALIGNING = 3;
+  QUANTUM_TRAVEL_STATE_TRAVELING = 4;
+  QUANTUM_TRAVEL_STATE_COOLDOWN = 5;
+}
+
+enum GameState {
+  GAME_STATE_UNSPECIFIED = 0;
+  GAME_STATE_FRONT_END = 1;
+  GAME_STATE_LOADING = 2;
+  GAME_STATE_IN_GAME = 3;
+}
+
+message LocationName {
+  string id = 1;
+  string display_name = 2;
+}
+
+message ActorLocation {
+  repeated LocationName hierarchy = 1;
+  optional LocationName jurisdiction = 2;
+  bool armistice_zone = 3;
+}
+
+message ContractObjective {
+  string text = 1;
+}
+
+message ContractDetails {
+  string contract_id = 1;
+  string title = 2;
+  string giver_name = 3;
+  optional ContractObjective current_objective = 4;
+  uint32 objectives_completed = 5;
+  uint32 objectives_total = 6;
+  optional int64 ends_at_unix_ms = 7;
+}
+
+message ActorContract {
+  uint32 revision = 1;
+  optional ContractDetails details = 2;
+}
+
+message ActorState {
+  ActorLocomotionState locomotion = 1;
+  ActorCrewRole crew_role = 2;
+  string seat_name = 3;
+  int64 uec_balance = 4;
+  optional ActorOperatorMode operator_mode = 5;
+  optional ActorLocation location = 6;
+  optional ActorContract tracked_contract = 7;
+  uint32 crime_stat = 8;
+  string player_name = 9; // Decoded if sent, never exposed in JSON or logs.
+}
+
+message ActorFrame {
+  ActorState state = 2;
+}
+
+message VehicleQuantumTravel {
+  QuantumTravelState state = 1;
+  float spool_ratio = 2;
+  float calibration_ratio = 3;
+  optional LocationName destination = 4;
+  optional float eta_seconds = 5;
+  optional double remaining_distance_m = 6;
+}
+
+message VehicleState {
+  string name = 1;
+  string class_name = 2;
+  string manufacturer = 3;
+  VehicleType type = 4;
+  optional VehicleQuantumTravel quantum_travel = 13;
+}
+
+message VehicleFrame {
+  reserved 1;
+  VehicleState state = 2;
+}
+
+message GameFrame {
+  GameState state = 1;
+  bool menu_open = 2;
+  string game_mode = 3;
+  reserved 4;
+}
