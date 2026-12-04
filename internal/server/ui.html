@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tonight in the Verse · Telemetry Helper</title>
+<style>
+:root {
+  --surface: #0d1424;
+  --surface-raised: #18233a;
+  --surface-inset: #0a1020;
+  --line: #2a3754;
+  --line-control: #67789e;
+  --ink: #e9edf5;
+  --ink-muted: #9aa6bd;
+  --on-ink: #0d1424;
+  --brass: #d9a648;
+  --brass-ink: #e3b562;
+  --ok: #6cc59a;
+  --caution: #e8c46a;
+  --danger: #f08a7e;
+  --edition-stanton: #c9932f;
+  --edition-pyro: #b4462e;
+  --edition-nyx: #2f6f78;
+  --edition-open: #55688f;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --radius-none: 0;
+  --radius-hairline: 2px;
+  --rule-hairline: 1px;
+  --rule-edition: 6px;
+  --rule-tip: 2px;
+  --font-display: "Tenor Sans", Optima, Candara, "Segoe UI", sans-serif;
+  --font-text: Hind, "Frutiger", "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --surface: #eef1f6;
+    --surface-raised: #ffffff;
+    --surface-inset: #e3e8f0;
+    --line: #c9d1de;
+    --line-control: #7d899e;
+    --ink: #141c2e;
+    --ink-muted: #4f5b72;
+    --on-ink: #eef1f6;
+    --brass: #b98523;
+    --brass-ink: #7f560b;
+    --ok: #1a7048;
+    --caution: #7a5900;
+    --danger: #ab352b;
+    color-scheme: light;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: var(--space-4);
+  font: 15px/1.5 var(--font-text);
+  color: var(--ink);
+  background: var(--surface);
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 2px solid var(--brass-ink); outline-offset: 2px; }
+.wrap {
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--rule-hairline) solid var(--line);
+}
+.tv-wordmark {
+  font: 400 14px/20px var(--font-display);
+  letter-spacing: .24em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.tv-label {
+  font: 500 11px/1.3 var(--font-text);
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.tv-small { font-size: 13px; line-height: 1.45; margin: 0; }
+.tv-muted { color: var(--ink-muted); }
+.tv-num { font-variant-numeric: tabular-nums; }
+.tv-panel {
+  background: var(--surface-raised);
+  border: var(--rule-hairline) solid var(--line);
+  border-top: var(--rule-edition) solid var(--edition-open);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tv-panel--stanton { border-top-color: var(--edition-stanton); }
+.tv-panel--pyro { border-top-color: var(--edition-pyro); }
+.tv-panel--nyx { border-top-color: var(--edition-nyx); }
+.tv-panel__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.tv-tag {
+  display: inline-flex;
+  align-items: center;
+  font: 500 11px/1 var(--font-text);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  padding: 4px 6px 3px;
+  border: var(--rule-hairline) solid currentColor;
+  border-radius: var(--radius-hairline);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.tv-tag--ok { color: var(--ok); }
+.tv-tag--caution { color: var(--caution); }
+.tv-tag--danger { color: var(--danger); }
+.tv-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  padding-block: var(--space-3);
+  border-block: var(--rule-hairline) solid var(--line);
+  margin: 0;
+  font-size: 14px;
+}
+.tv-facts dt {
+  font: 500 11px/1.5 var(--font-text);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.tv-facts dd {
+  margin: 0;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tv-tip {
+  border-left: var(--rule-tip) solid var(--brass);
+  padding-left: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.tv-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: var(--rule-hairline) solid var(--line-control);
+  border-radius: var(--radius-none);
+  background: transparent;
+  color: var(--ink);
+  font: 500 14px/1.2 var(--font-text);
+  cursor: pointer;
+  text-decoration: none;
+}
+.tv-button:hover { border-color: var(--ink); }
+.tv-button--primary {
+  flex: 1 1 14rem;
+  min-height: 46px;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+  font: 400 13px/1 var(--font-display);
+  letter-spacing: .2em;
+  text-transform: uppercase;
+}
+.tv-button--primary:hover { opacity: .88; }
+.tv-button--link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  color: var(--brass-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tv-disclosure summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.tv-disclosure[open] summary { margin-bottom: var(--space-2); }
+code {
+  font-size: 12px;
+  background: var(--surface-inset);
+  padding: 1px 5px;
+}
+footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--rule-hairline) solid var(--line);
+}
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="tv-wordmark">Tonight in the Verse</span>
+    <span class="tv-label tv-num" id="verLabel">Telemetry helper</span>
+  </header>
+
+  <section class="tv-panel" id="panel">
+    <div class="tv-panel__head">
+      <span class="tv-label">Local telemetry bridge</span>
+      <span class="tv-tag tv-tag--caution" id="statusTag">Waiting for game</span>
+    </div>
+
+    <dl class="tv-facts" id="facts" hidden>
+      <dt>Location</dt><dd id="fLoc">—</dd>
+      <dt>Ship</dt><dd id="fShip">—</dd>
+      <dt>Wallet</dt><dd class="tv-num" id="fUec">—</dd>
+      <dt>Record</dt><dd id="fCs">—</dd>
+      <dt>Contract</dt><dd id="fContract">—</dd>
+    </dl>
+
+    <div class="tv-tip" id="waitingTip">
+      <span class="tv-label">How to enable</span>
+      <p class="tv-small tv-muted">
+        In Star Citizen 5.0+, add <code>server.game.telemetry.enabled=1</code> to <code>user.cfg</code>. In 4.10.x, set <code>GRPC_CLIENT_SERVER_ENABLED=true</code>.
+      </p>
+    </div>
+
+    <p class="tv-small tv-muted" id="schemaWarn" hidden></p>
+
+    <div class="tv-actions">
+      <button class="tv-button tv-button--primary" id="openSiteBtn" type="button">Open Tonight in the Verse</button>
+      <button class="tv-button" id="hideBtn" type="button" hidden>Hide to tray</button>
+    </div>
+  </section>
+
+  <details class="tv-disclosure">
+    <summary>Connection details</summary>
+    <p class="tv-small tv-muted">
+      Reading Star Citizen on <code>{{GAME_ADDR}}</code> and serving browser updates on <code>ws://{{LISTEN_ADDR}}/ws</code>.
+    </p>
+  </details>
+
+  <footer>
+    <span class="tv-small tv-muted">Read-only · your handle is never shared</span>
+    <button class="tv-button tv-button--link" id="quitBtn" type="button" hidden>Quit helper</button>
+  </footer>
+</div>
+
+<script>
+(function () {
+  var SITE_URL = {{SITE_URL_JSON}};
+  var openBtn = document.getElementById('openSiteBtn');
+  var hideBtn = document.getElementById('hideBtn');
+  var quitBtn = document.getElementById('quitBtn');
+  var panel = document.getElementById('panel');
+  var statusTag = document.getElementById('statusTag');
+  var verLabel = document.getElementById('verLabel');
+  var facts = document.getElementById('facts');
+  var waitingTip = document.getElementById('waitingTip');
+  var schemaWarn = document.getElementById('schemaWarn');
+  var fLoc = document.getElementById('fLoc');
+  var fShip = document.getElementById('fShip');
+  var fUec = document.getElementById('fUec');
+  var fCs = document.getElementById('fCs');
+  var fContract = document.getElementById('fContract');
+
+  openBtn.addEventListener('click', function () {
+    if (typeof window.tvOpenSite === 'function') { window.tvOpenSite(); }
+    else { window.open(SITE_URL, '_blank', 'noopener,noreferrer'); }
+  });
+  if (typeof window.tvHideToTray === 'function') {
+    hideBtn.hidden = false;
+    hideBtn.addEventListener('click', function () { window.tvHideToTray(); });
+  }
+  if (typeof window.tvQuit === 'function') {
+    quitBtn.hidden = false;
+    quitBtn.addEventListener('click', function () { window.tvQuit(); });
+  }
+
+  function detectSys(loc) {
+    if (!loc || !Array.isArray(loc.hierarchy)) return null;
+    var joined = loc.hierarchy.join(' ').toLowerCase();
+    if (joined.indexOf('stanton') >= 0) return 'stanton';
+    if (joined.indexOf('pyro') >= 0) return 'pyro';
+    if (joined.indexOf('nyx') >= 0) return 'nyx';
+    return null;
+  }
+
+  function render(s) {
+    if (!s) return;
+    if (s.helperVersion) verLabel.textContent = 'Telemetry helper v' + s.helperVersion;
+    panel.className = 'tv-panel';
+    if (s.gameConnected) {
+      statusTag.textContent = 'Live';
+      statusTag.className = 'tv-tag tv-tag--ok';
+      facts.hidden = false;
+      waitingTip.hidden = true;
+      var sys = detectSys(s.location);
+      if (sys) panel.classList.add('tv-panel--' + sys);
+
+      var locText = '—';
+      if (s.location && Array.isArray(s.location.hierarchy) && s.location.hierarchy.length) {
+        locText = s.location.hierarchy.join(' · ') + (s.location.armistice ? ' · armistice' : '');
+      } else if (s.location && s.location.place) {
+        locText = s.location.place + (s.location.armistice ? ' · armistice' : '');
+      }
+      fLoc.textContent = locText;
+
+      var shipText = 'On foot';
+      if (s.ship && (s.ship.className || s.ship.name)) {
+        shipText = (s.ship.className || s.ship.name).replace(/_/g, ' ');
+      }
+      fShip.textContent = shipText;
+
+      fUec.textContent = s.uecBalance != null ? Number(s.uecBalance).toLocaleString('en-GB') + ' aUEC' : '—';
+
+      fCs.textContent = '';
+      if (s.crimeStat == null) {
+        fCs.textContent = '—';
+      } else if (s.crimeStat > 0) {
+        var b = document.createElement('span');
+        b.className = 'tv-tag tv-tag--danger';
+        b.textContent = 'CrimeStat ' + s.crimeStat;
+        fCs.appendChild(b);
+      } else {
+        fCs.textContent = 'Clean record';
+      }
+
+      if (s.trackedContract && s.trackedContract.title) {
+        var c = s.trackedContract;
+        var prog = c.objectivesTotal > 0 ? ' (' + c.objectivesCompleted + '/' + c.objectivesTotal + ')' : '';
+        fContract.textContent = c.title + prog + (c.currentObjective ? ' · ' + c.currentObjective : '');
+      } else {
+        fContract.textContent = 'None tracked';
+      }
+    } else {
+      statusTag.textContent = 'Waiting for game';
+      statusTag.className = 'tv-tag tv-tag--caution';
+      facts.hidden = true;
+      waitingTip.hidden = false;
+    }
+
+    if (s.schemaWarning) {
+      schemaWarn.hidden = false;
+      schemaWarn.textContent = s.schemaWarning;
+    } else {
+      schemaWarn.hidden = true;
+    }
+  }
+
+  function connect() {
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var ws = new WebSocket(proto + '//' + location.host + '/ws');
+    ws.onmessage = function (ev) {
+      try { render(JSON.parse(ev.data)); } catch (e) {}
+    };
+    ws.onclose = function () {
+      statusTag.textContent = 'Reconnecting';
+      statusTag.className = 'tv-tag tv-tag--caution';
+      setTimeout(connect, 2000);
+    };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>

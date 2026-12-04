@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/srjwebster/tonight-telemetry/internal/hub"
 	"github.com/srjwebster/tonight-telemetry/internal/server"
+	"github.com/srjwebster/tonight-telemetry/internal/ui"
 )
 
 var version = "0.1.0"
@@ -23,8 +25,11 @@ func main() {
 	gameAddr := flag.String("game", "127.0.0.1:2942", "Star Citizen local gRPC telemetry address")
 	listenAddr := flag.String("listen", "127.0.0.1:2943", "Local HTTP/WebSocket address for the web app")
 	allowOrigin := flag.String("allow-origin", "", "Comma-separated extra browser origins to allow (or * for any)")
+	siteURL := flag.String("site", server.DefaultSiteURL, "Tonight in the Verse URL opened by the applet")
 	mockMode := flag.Bool("mock", false, "Emit simulated Star Citizen telemetry instead of dialing the game")
 	logFrames := flag.Bool("log-frames", false, "Log distilled telemetry changes to stdout")
+	headless := flag.Bool("headless", false, "Run without a window or tray icon (CLI mode)")
+	minimized := flag.Bool("minimized", false, "Start hidden in the system tray")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -95,6 +100,18 @@ func main() {
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
+
+	useGUI := runtime.GOOS == "windows" && !*headless
+	if useGUI {
+		go func() {
+			if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Printf("failed to listen on %s: %v", *listenAddr, err)
+				stop()
+			}
+		}()
+		ui.RunGUI(ctx, stop, h, "http://"+*listenAddr+"/", *siteURL, *minimized)
+		return
+	}
 
 	fmt.Printf("Tonight in the Verse · Telemetry Helper v%s\n", version)
 	if *mockMode {

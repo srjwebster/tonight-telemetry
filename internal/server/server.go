@@ -1,6 +1,7 @@
 package server
 
 import (
+	_ "embed"
 	"encoding/json"
 	"html"
 	"net/http"
@@ -11,6 +12,11 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/srjwebster/tonight-telemetry/internal/hub"
 )
+
+const DefaultSiteURL = "https://tonightintheverse.srjwebster.com/"
+
+//go:embed ui.html
+var uiHTML string
 
 type Server struct {
 	hub          *hub.Hub
@@ -177,24 +183,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	snap := s.hub.Snapshot()
-	statusText := "Waiting for Star Citizen on " + s.gameAddress
-	if snap.GameConnected {
-		statusText = "Connected to Star Citizen"
-	}
-	placeText := "Unknown"
-	if snap.Location != nil && snap.Location.Place != nil {
-		placeText = strings.Join(snap.Location.Hierarchy, " / ")
-	}
-	shipText := "None"
-	if snap.Ship != nil {
-		if snap.Ship.ClassName != nil {
-			shipText = *snap.Ship.ClassName
-		} else if snap.Ship.Name != nil {
-			shipText = *snap.Ship.Name
-		}
-	}
+	siteJSON, _ := json.Marshal(DefaultSiteURL)
+	body := strings.NewReplacer(
+		"{{GAME_ADDR}}", html.EscapeString(s.gameAddress),
+		"{{LISTEN_ADDR}}", html.EscapeString(s.listenAddr),
+		"{{SITE_URL_JSON}}", string(siteJSON),
+	).Replace(uiHTML)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tonight in the Verse · Telemetry Helper</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem;background:#0d1424;color:#e9edf5;line-height:1.5}code{background:#18233a;padding:2px 6px}dl{display:grid;grid-template-columns:11rem 1fr;gap:.5rem 1rem;border-top:1px solid #2a3754;padding-top:1rem}dt{color:#9aa6bd;text-transform:uppercase;font-size:.75rem;letter-spacing:.1em}dd{margin:0}a{color:#e3b562}</style></head><body><h1>Tonight in the Verse · Telemetry Helper</h1><p>Read-only bridge between Star Citizen (` + html.EscapeString(s.gameAddress) + `) and Tonight in the Verse in your browser.</p><dl><dt>Version</dt><dd>` + html.EscapeString(snap.HelperVersion) + `</dd><dt>Game</dt><dd>` + html.EscapeString(statusText) + `</dd><dt>WebSocket</dt><dd><code>ws://` + html.EscapeString(s.listenAddr) + `/ws</code></dd><dt>JSON status</dt><dd><a href="/status"><code>/status</code></a></dd><dt>Location</dt><dd>` + html.EscapeString(placeText) + `</dd><dt>Ship</dt><dd>` + html.EscapeString(shipText) + `</dd></dl><p>To turn telemetry on in Star Citizen 5.0+, add <code>server.game.telemetry.enabled=1</code> to <code>user.cfg</code>. In 4.10.x, set <code>GRPC_CLIENT_SERVER_ENABLED=true</code>.</p></body></html>`))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(body))
 }

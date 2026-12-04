@@ -53,7 +53,7 @@ Section "Telemetry Helper (required)" SecMain
 SectionEnd
 
 Section "Start with Windows" SecStartup
-  CreateShortCut "$SMSTARTUP\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}"
+  CreateShortCut "$SMSTARTUP\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}" "--minimized"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
