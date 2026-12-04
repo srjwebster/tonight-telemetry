@@ -1,13 +1,17 @@
 # Tonight in the Verse · Telemetry Helper
 
-A small Windows tray helper for [Tonight in the Verse](https://tonightintheverse.srjwebster.com), a pocket guide to Star Citizen where you set a goal and spin for something to do tonight that fits your ships, standing and time.
+An optional Windows tray companion for [Tonight in the Verse](https://tonightintheverse.srjwebster.com), the Star Citizen activity finder and session planner.
 
-Run this alongside the game to share your live location, CrimeStat, current ship, wallet and tracked contract with the guide in your browser.
+## What is Tonight in the Verse?
 
-## What it does
+[Tonight in the Verse](https://tonightintheverse.srjwebster.com) is a free browser guide that answers one question: what should you do in Star Citizen tonight? Tell it which ships are in your hangar, your standing with contract givers and how long you have to play, pick a goal (saving for a ship, crafting gear, building reputation, a Wikelo trade or trying something new), and spin for a contract, mining run, trade loop or place to visit that you can actually do right now. It tells you where to find it in your mobiGlas, tracks your evening's session and gives you a recap at the end.
+
+## What this helper adds
+
+Tonight in the Verse works in any browser on its own. Run this small Windows companion alongside the game and the planner automatically stays in step with what is happening in the 'verse:
 
 - Reads your current station, planet or star system. With the edition set to **Anywhere**, spins favour work nearby, and each entry shows whether a contract is right here, in the same system or a jump away between Stanton, Pyro and Nyx. You can also focus the guide on your current system in one click.
-- Checks your live CrimeStat and leaves out lawful contracts you cannot take while hot, or unlawful ones you do not meet the CrimeStat for.
+- Checks your live CrimeStat and leaves out lawful contracts you cannot take with a CrimeStat, or unlawful ones you do not meet the CrimeStat for.
 - Recognises the ship you are flying. Tips prefer the ship you are already sitting in when it fits the activity, rather than sending you back to an ASOP terminal for another, and any ship missing from your Hangar can be added in one click.
 - Watches your aUEC on hand and the contract tracked on your mobiGlas. You can sync your wallet to your Record for trade loops and savings goals, and when a tracked contract finishes or pays out in game, Tonight prompts you to log it as done with the payout.
 - Runs in the Windows system tray. Minimising or closing the window hides it from the taskbar, and clicking the tray icon shows your status or opens **Tonight in the Verse** in your browser.
