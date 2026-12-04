@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"html"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/srjwebster/tonight-telemetry/internal/hub"
+	"github.com/srjwebster/tonight-telemetry/internal/updater"
 )
 
 const DefaultSiteURL = "https://tonightintheverse.srjwebster.com/"
@@ -20,11 +22,16 @@ var uiHTML string
 
 type Server struct {
 	hub          *hub.Hub
+	updater      *updater.Updater
 	gameAddress  string
 	listenAddr   string
 	extraOrigins []string
 	allowAll     bool
 	upgrader     websocket.Upgrader
+}
+
+func (s *Server) SetUpdater(u *updater.Updater) {
+	s.updater = u
 }
 
 func New(h *hub.Hub, gameAddress, listenAddr string, extraOrigins []string) *Server {
@@ -86,7 +93,85 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/status", s.handleStatus)
 	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/update", s.handleUpdateState)
+	mux.HandleFunc("/update/check", s.handleUpdateCheck)
+	mux.HandleFunc("/update/apply", s.handleUpdateApply)
+	mux.HandleFunc("/update/auto", s.handleUpdateAuto)
 	return mux
+}
+
+func isLocalOrigin(origin string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "localhost" || h == "127.0.0.1"
+}
+
+func (s *Server) handleUpdateState(w http.ResponseWriter, r *http.Request) {
+	if !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.updater == nil {
+		http.Error(w, "updater unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(s.updater.State())
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.updater == nil {
+		http.Error(w, "updater unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	_ = s.updater.Check(r.Context())
+	s.handleUpdateState(w, r)
+}
+
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.updater == nil {
+		http.Error(w, "updater unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	go func() {
+		_ = s.updater.Apply(context.Background())
+	}()
+	s.handleUpdateState(w, r)
+}
+
+func (s *Server) handleUpdateAuto(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if s.updater == nil {
+		http.Error(w, "updater unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		AutoUpdate bool `json:"autoUpdate"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	s.updater.SetAutoUpdate(body.AutoUpdate)
+	s.handleUpdateState(w, r)
 }
 
 func (s *Server) writeCORS(w http.ResponseWriter, r *http.Request) bool {

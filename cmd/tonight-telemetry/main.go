@@ -11,12 +11,14 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/srjwebster/tonight-telemetry/internal/hub"
 	"github.com/srjwebster/tonight-telemetry/internal/server"
 	"github.com/srjwebster/tonight-telemetry/internal/ui"
+	"github.com/srjwebster/tonight-telemetry/internal/updater"
 )
 
 var version = "0.1.0"
@@ -30,6 +32,7 @@ func main() {
 	logFrames := flag.Bool("log-frames", false, "Log distilled telemetry changes to stdout")
 	headless := flag.Bool("headless", false, "Run without a window or tray icon (CLI mode)")
 	minimized := flag.Bool("minimized", false, "Start hidden in the system tray")
+	noAutoUpdate := flag.Bool("no-auto-update", false, "Disable automatic update downloads from GitHub Releases")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -38,6 +41,7 @@ func main() {
 		return
 	}
 
+	updater.CleanupOld("")
 	logger := log.New(os.Stdout, "[telemetry] ", log.LstdFlags)
 
 	var source hub.StreamSource = &hub.GRPCSource{Address: *gameAddr}
@@ -66,7 +70,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var hiddenFlag atomic.Bool
+	hiddenFlag.Store(*minimized)
+
+	upd := updater.New(updater.Options{
+		CurrentVersion: version,
+		AutoUpdate:     !*noAutoUpdate,
+		IsHidden:       func() bool { return hiddenFlag.Load() },
+		OnRestart:      stop,
+		OnLog: func(msg string) {
+			logger.Println(msg)
+		},
+	})
+	srv.SetUpdater(upd)
+
 	go h.Run(ctx)
+	go upd.Run(ctx)
 
 	if *logFrames {
 		go func() {
@@ -109,7 +128,7 @@ func main() {
 				stop()
 			}
 		}()
-		ui.RunGUI(ctx, stop, h, "http://"+*listenAddr+"/", *siteURL, *minimized)
+		ui.RunGUI(ctx, stop, h, upd, "http://"+*listenAddr+"/", *siteURL, *minimized, &hiddenFlag)
 		return
 	}
 

@@ -16,6 +16,7 @@ import (
 	"github.com/energye/systray"
 	"github.com/jchv/go-webview2"
 	"github.com/srjwebster/tonight-telemetry/internal/hub"
+	"github.com/srjwebster/tonight-telemetry/internal/updater"
 )
 
 //go:embed icon.ico
@@ -48,22 +49,32 @@ var (
 )
 
 var (
-	activeHWND  uintptr
-	origWndProc uintptr
+	activeHWND    uintptr
+	origWndProc   uintptr
+	hiddenFlagRef *atomic.Bool
 )
 
 func wndProcCallback(hwnd, msg, wParam, lParam uintptr) uintptr {
 	switch msg {
 	case wmClose:
+		if hiddenFlagRef != nil {
+			hiddenFlagRef.Store(true)
+		}
 		procShowWindow.Call(hwnd, swHide)
 		return 0
 	case wmSysCommand:
 		if (wParam & 0xFFF0) == scMinimize {
+			if hiddenFlagRef != nil {
+				hiddenFlagRef.Store(true)
+			}
 			procShowWindow.Call(hwnd, swHide)
 			return 0
 		}
 	case wmSize:
 		if wParam == sizeMinimized {
+			if hiddenFlagRef != nil {
+				hiddenFlagRef.Store(true)
+			}
 			procShowWindow.Call(hwnd, swHide)
 			return 0
 		}
@@ -121,7 +132,7 @@ func openBrowser(url string) {
 	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
-func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, localURL, siteURL string, startMinimized bool) {
+func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, u *updater.Updater, localURL, siteURL string, startMinimized bool, hiddenFlag *atomic.Bool) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -156,6 +167,10 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, localURL
 	if w != nil {
 		hwnd := uintptr(w.Window())
 		activeHWND = hwnd
+		hiddenFlagRef = hiddenFlag
+		if startMinimized && hiddenFlag != nil {
+			hiddenFlag.Store(true)
+		}
 		setWindowIconFromICO(hwnd, iconICO)
 		orig, _, _ := procGetWindowLongPtrW.Call(hwnd, gwlWndProc)
 		if orig != 0 {
@@ -165,6 +180,9 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, localURL
 		}
 
 		showWindow = func() {
+			if hiddenFlag != nil {
+				hiddenFlag.Store(false)
+			}
 			w.Dispatch(func() {
 				procShowWindow.Call(hwnd, swRestore)
 				procShowWindow.Call(hwnd, swShow)
@@ -172,6 +190,9 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, localURL
 			})
 		}
 		hideWindow = func() {
+			if hiddenFlag != nil {
+				hiddenFlag.Store(true)
+			}
 			w.Dispatch(func() {
 				procShowWindow.Call(hwnd, swHide)
 			})
@@ -198,6 +219,7 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, localURL
 		systray.AddSeparator()
 		mShow := systray.AddMenuItem("Show telemetry window", "Show or restore the status window")
 		mOpen := systray.AddMenuItem("Open Tonight in the Verse", "Open the web planner in your browser")
+		mUpdate := systray.AddMenuItem("Check for updates", "Check GitHub Releases for a newer version")
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("Quit", "Stop the telemetry helper")
 
@@ -206,7 +228,53 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, localURL
 
 		mShow.Click(func() { showWindow() })
 		mOpen.Click(func() { openBrowser(siteURL) })
+		mUpdate.Click(func() {
+			if u == nil {
+				return
+			}
+			go func() {
+				st := u.State()
+				if st.AvailableVersion != nil && !st.Updating {
+					_ = u.Apply(ctx)
+				} else {
+					_ = u.Check(ctx)
+					if st2 := u.State(); st2.AvailableVersion != nil && st2.AutoUpdate {
+						_ = u.Apply(ctx)
+					}
+				}
+			}()
+		})
 		mQuit.Click(func() { quitAll() })
+
+		if u != nil {
+			go func() {
+				uch, uunsub := u.Subscribe()
+				defer uunsub()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case st, ok := <-uch:
+						if !ok {
+							return
+						}
+						if st.Updating {
+							mUpdate.SetTitle("Updating...")
+							mUpdate.Disable()
+						} else if st.AvailableVersion != nil {
+							mUpdate.SetTitle(fmt.Sprintf("Update to v%s", *st.AvailableVersion))
+							mUpdate.Enable()
+						} else if st.Checking {
+							mUpdate.SetTitle("Checking for updates...")
+							mUpdate.Disable()
+						} else {
+							mUpdate.SetTitle("Check for updates")
+							mUpdate.Enable()
+						}
+					}
+				}
+			}()
+		}
 
 		go func() {
 			ch, unsub := h.Subscribe()

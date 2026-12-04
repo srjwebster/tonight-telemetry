@@ -258,10 +258,21 @@ footer {
   </section>
 
   <details class="tv-disclosure">
-    <summary>Connection details</summary>
-    <p class="tv-small tv-muted">
-      Reading Star Citizen on <code>{{GAME_ADDR}}</code> and serving browser updates on <code>ws://{{LISTEN_ADDR}}/ws</code>.
-    </p>
+    <summary>Connection &amp; update details</summary>
+    <div style="display:flex;flex-direction:column;gap:var(--space-2);">
+      <p class="tv-small tv-muted">
+        Reading Star Citizen on <code>{{GAME_ADDR}}</code> and serving browser updates on <code>ws://{{LISTEN_ADDR}}/ws</code>.
+      </p>
+      <p class="tv-small tv-muted" id="updateStatus">Checking for updates...</p>
+      <label style="display:inline-flex;align-items:center;gap:var(--space-2);font-size:13px;cursor:pointer;">
+        <input type="checkbox" id="autoUpdateBox" checked style="width:16px;height:16px;margin:0;accent-color:var(--ink);">
+        Download and apply updates automatically
+      </label>
+      <div class="tv-actions">
+        <button class="tv-button" id="checkUpdateBtn" type="button">Check for updates</button>
+        <button class="tv-button" id="applyUpdateBtn" type="button" hidden>Update now</button>
+      </div>
+    </div>
   </details>
 
   <footer>
@@ -287,6 +298,10 @@ footer {
   var fUec = document.getElementById('fUec');
   var fCs = document.getElementById('fCs');
   var fContract = document.getElementById('fContract');
+  var updateStatus = document.getElementById('updateStatus');
+  var autoUpdateBox = document.getElementById('autoUpdateBox');
+  var checkUpdateBtn = document.getElementById('checkUpdateBtn');
+  var applyUpdateBtn = document.getElementById('applyUpdateBtn');
 
   openBtn.addEventListener('click', function () {
     if (typeof window.tvOpenSite === 'function') { window.tvOpenSite(); }
@@ -384,6 +399,47 @@ footer {
       setTimeout(connect, 2000);
     };
   }
+  function renderUpdate(u) {
+    if (!u) return;
+    autoUpdateBox.checked = !!u.autoUpdate;
+    if (u.updating) {
+      updateStatus.textContent = 'Downloading and verifying v' + (u.availableVersion || '') + '...';
+      applyUpdateBtn.hidden = true;
+    } else if (u.availableVersion) {
+      updateStatus.textContent = 'Version v' + u.availableVersion + ' is ready.';
+      applyUpdateBtn.hidden = false;
+      applyUpdateBtn.textContent = 'Update to v' + u.availableVersion;
+    } else if (u.checking) {
+      updateStatus.textContent = 'Checking for updates...';
+      applyUpdateBtn.hidden = true;
+    } else if (u.error) {
+      updateStatus.textContent = u.error;
+      applyUpdateBtn.hidden = true;
+    } else {
+      updateStatus.textContent = 'Up to date (v' + (u.currentVersion || '') + ').';
+      applyUpdateBtn.hidden = true;
+    }
+  }
+  function pollUpdate() {
+    fetch('/update').then(function (r) { return r.ok ? r.json() : null; }).then(renderUpdate).catch(function () {});
+  }
+  checkUpdateBtn.addEventListener('click', function () {
+    updateStatus.textContent = 'Checking for updates...';
+    fetch('/update/check', { method: 'POST' }).then(function (r) { return r.ok ? r.json() : null; }).then(renderUpdate).catch(function () {});
+  });
+  applyUpdateBtn.addEventListener('click', function () {
+    updateStatus.textContent = 'Downloading update...';
+    fetch('/update/apply', { method: 'POST' }).then(function (r) { return r.ok ? r.json() : null; }).then(renderUpdate).catch(function () {});
+  });
+  autoUpdateBox.addEventListener('change', function () {
+    fetch('/update/auto', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ autoUpdate: autoUpdateBox.checked })
+    }).then(function (r) { return r.ok ? r.json() : null; }).then(renderUpdate).catch(function () {});
+  });
+  pollUpdate();
+  setInterval(pollUpdate, 15000);
   connect();
 })();
 </script>
