@@ -115,3 +115,44 @@ func TestStatusPNAAndWebSocketStreaming(t *testing.T) {
 		t.Fatalf("did not receive live mock snapshot over WS: %+v", live)
 	}
 }
+
+func TestSystemCSSFetchesLiveAndFallsBack(t *testing.T) {
+	h := hub.New(&hub.MockSource{}, hub.Options{})
+	s := New(h, "127.0.0.1:2942", "127.0.0.1:2943", nil)
+
+	liveCSS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(":root { --surface: #111111; }\n.tv-panel { color: red; }\n"))
+	}))
+	defer liveCSS.Close()
+	s.SetDesignCSSURL(liveCSS.URL)
+
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	res, err := http.Get(ts.URL + "/system.css")
+	if err != nil {
+		t.Fatalf("get live system.css: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", res.StatusCode)
+	}
+	buf := make([]byte, 256)
+	n, _ := res.Body.Read(buf)
+	if !strings.Contains(string(buf[:n]), "--surface: #111111;") {
+		t.Fatalf("expected live CSS from website, got %q", string(buf[:n]))
+	}
+
+	// Unreachable URL falls back cleanly to embedded CSS
+	s.SetDesignCSSURL("http://127.0.0.1:1/unreachable.css")
+	res2, err := http.Get(ts.URL + "/system.css")
+	if err != nil {
+		t.Fatalf("get fallback system.css: %v", err)
+	}
+	defer res2.Body.Close()
+	buf2 := make([]byte, 512)
+	n2, _ := res2.Body.Read(buf2)
+	if !strings.Contains(string(buf2[:n2]), "--surface: #0d1424;") {
+		t.Fatalf("expected embedded fallback CSS, got %q", string(buf2[:n2]))
+	}
+}

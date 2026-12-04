@@ -5,9 +5,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -20,14 +22,29 @@ const DefaultSiteURL = "https://tonightintheverse.srjwebster.com/"
 //go:embed ui.html
 var uiHTML string
 
+//go:embed fallback-system.css
+var fallbackSystemCSS string
+
 type Server struct {
 	hub          *hub.Hub
 	updater      *updater.Updater
 	gameAddress  string
 	listenAddr   string
+	designCSSURL string
 	extraOrigins []string
 	allowAll     bool
 	upgrader     websocket.Upgrader
+	cssMu        sync.Mutex
+	cssBody      string
+	cssAt        time.Time
+}
+
+func (s *Server) SetDesignCSSURL(u string) {
+	s.cssMu.Lock()
+	s.designCSSURL = u
+	s.cssBody = ""
+	s.cssAt = time.Time{}
+	s.cssMu.Unlock()
 }
 
 func (s *Server) SetUpdater(u *updater.Updater) {
@@ -36,9 +53,10 @@ func (s *Server) SetUpdater(u *updater.Updater) {
 
 func New(h *hub.Hub, gameAddress, listenAddr string, extraOrigins []string) *Server {
 	s := &Server{
-		hub:         h,
-		gameAddress: gameAddress,
-		listenAddr:  listenAddr,
+		hub:          h,
+		gameAddress:  gameAddress,
+		listenAddr:   listenAddr,
+		designCSSURL: strings.TrimRight(DefaultSiteURL, "/") + "/design/system.css",
 	}
 	for _, o := range extraOrigins {
 		o = strings.TrimSpace(o)
@@ -91,6 +109,7 @@ func (s *Server) OriginAllowed(origin string) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/system.css", s.handleSystemCSS)
 	mux.HandleFunc("/status", s.handleStatus)
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/update", s.handleUpdateState)
@@ -261,6 +280,45 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+func (s *Server) handleSystemCSS(w http.ResponseWriter, r *http.Request) {
+	s.cssMu.Lock()
+	cached := s.cssBody
+	fresh := cached != "" && time.Since(s.cssAt) < 15*time.Minute
+	targetURL := s.designCSSURL
+	s.cssMu.Unlock()
+
+	if !fresh && targetURL != "" {
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, targetURL, nil)
+		if err == nil {
+			client := &http.Client{Timeout: 3 * time.Second}
+			if resp, err := client.Do(req); err == nil {
+				func() {
+					defer resp.Body.Close()
+					if resp.StatusCode == http.StatusOK {
+						if b, err := io.ReadAll(io.LimitReader(resp.Body, 512*1024)); err == nil {
+							txt := string(b)
+							if strings.Contains(txt, "--surface:") && strings.Contains(txt, ".tv-panel") {
+								cached = txt
+								s.cssMu.Lock()
+								s.cssBody = txt
+								s.cssAt = time.Now()
+								s.cssMu.Unlock()
+							}
+						}
+					}
+				}()
+			}
+		}
+	}
+
+	if cached == "" {
+		cached = fallbackSystemCSS
+	}
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(cached))
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
