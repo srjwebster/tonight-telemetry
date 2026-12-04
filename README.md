@@ -1,72 +1,70 @@
 # Tonight in the Verse · Telemetry Helper
 
-**Let your Star Citizen planner know where you are tonight — without typing a thing.**
+A small Windows tray helper for [Tonight in the Verse](https://tonightintheverse.srjwebster.com), a pocket guide to Star Citizen where you set a goal and spin for something to do tonight that fits your ships, standing and time.
 
-[Tonight in the Verse](https://tonightintheverse.srjwebster.com) is a pocket guide to Star Citizen: set a goal, spin for something to do tonight that fits your ships, standing and time, and track your evening's session.
+Run this alongside the game to share your live location, CrimeStat, current ship, wallet and tracked contract with the guide in your browser.
 
-This small Windows companion sits quietly in your system tray near the clock and shares live context from your running game directly with Tonight in the Verse in your browser.
+## What it does
 
----
-
-## What it does for your evening
-
-- **Spins closer to home** — Reads your current planet, station or star system so Tonight in the Verse favours work nearby and tells you straight away whether a job is right here or a jump away.
-- **Respects your CrimeStat** — Sees your live CrimeStat and holds back lawful contracts you cannot take right now, instead of sending you into station turrets.
-- **Spots what you're flying** — Recognises your current ship, tells you when you are already sitting in the right one for a job, and offers to add new ships to your hangar in one click.
-- **Keeps your log up to date** — Watches your tracked contract and aUEC balance so you can log a completed job as done the moment you finish it.
-- **Lives quietly in your tray** — Minimize or close the window to tuck it out of your taskbar. Click the tray icon anytime to see your live status or launch **Tonight in the Verse** in your browser.
-
----
+- Reads your current station, planet or star system. With the edition set to **Anywhere**, spins favour work nearby, and each entry shows whether a contract is right here, in the same system or a jump away between Stanton, Pyro and Nyx. You can also focus the guide on your current system in one click.
+- Checks your live CrimeStat and leaves out lawful contracts you cannot take while hot, or unlawful ones you do not meet the CrimeStat for.
+- Recognises the ship you are flying. Tips prefer the ship you are already sitting in when it fits the activity, rather than sending you back to an ASOP terminal for another, and any ship missing from your Hangar can be added in one click.
+- Watches your aUEC on hand and the contract tracked on your mobiGlas. You can sync your wallet to your Record for trade loops and savings goals, and when a tracked contract finishes or pays out in game, Tonight prompts you to log it as done with the payout.
+- Runs in the Windows system tray. Minimising or closing the window hides it from the taskbar, and clicking the tray icon shows your status or opens **Tonight in the Verse** in your browser.
 
 ## Getting started
 
 ### 1. Download
-Grab the latest release from [**Releases**](../../releases/latest):
 
-- **`tonight-telemetry-setup.exe`** — Standard Windows installer (installs into your user folder, no administrator prompt, optional *Start with Windows*).
-- **`tonight-telemetry.exe`** — Portable single-file executable (nothing to install).
+Get the latest build from [Releases](../../releases/latest):
 
-> **Windows SmartScreen note:** Current preview builds are unsigned, so Windows may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify the SHA-256 checksum against `SHA256SUMS.txt` on the release page:
+- `tonight-telemetry-setup.exe` installs into your user folder with no administrator prompt and an optional **Start with Windows** setting.
+- `tonight-telemetry.exe` is a portable single-file executable with nothing to install.
+
+> **Windows SmartScreen.** Preview builds are unsigned, so Windows may show "Windows protected your PC" on first run. Click **More info → Run anyway**, or check the SHA-256 hash against `SHA256SUMS.txt` on the release page:
 >
 > ```powershell
 > Get-FileHash .\tonight-telemetry-setup.exe -Algorithm SHA256
 > ```
 
 ### 2. Turn on telemetry in Star Citizen
-- **Alpha 5.0+ (PTU / LIVE):** Add `server.game.telemetry.enabled=1` to your `user.cfg`.
-- **Alpha 4.10.x:** Set the Windows environment variable `GRPC_CLIENT_SERVER_ENABLED=true`.
+
+- **Alpha 5.0+ (PTU / LIVE):** add `server.game.telemetry.enabled=1` to your `user.cfg`.
+- **Alpha 4.10.x:** set the Windows environment variable `GRPC_CLIENT_SERVER_ENABLED=true`.
 
 ### 3. Connect in your browser
-1. Open the **Tonight in the Verse · Telemetry Helper** (or click **Open Tonight in the Verse** right inside the applet).
-2. On **Tonight**, expand **Live game link · off** and click **Connect to game**.
 
----
+1. Open **Tonight in the Verse · Telemetry Helper** (click **Open Tonight in the Verse** inside it to jump straight to the site).
+2. On **Tonight**, open **Live game link · off** and click **Connect to game**.
 
-## Privacy & safety
+## Privacy and safety
 
-- **Strictly read-only:** Only listens to Star Citizen's built-in local telemetry stream. It never reads game memory, modifies game files, or sends inputs to the game.
-- **Your handle stays private:** Your character/account name is never exposed to the browser or written to logs.
-- **Stays on your PC:** Everything runs locally between Star Citizen and your own browser tab.
-- **Automatic updates:** Checks GitHub Releases and verifies every download against `SHA256SUMS.txt` before updating (can be switched off in the applet or with `--no-auto-update`).
-
----
+- Read-only. It listens only to Star Citizen's built-in local telemetry stream and never reads game memory, edits game files or sends inputs to the game.
+- Your character and account name are never passed to the browser or written to logs.
+- Everything stays on your PC between Star Citizen and your browser tab.
+- Automatic updates check GitHub Releases and verify every download against `SHA256SUMS.txt` before replacing the file. You can switch this off in the helper or with `--no-auto-update`.
 
 ## For developers
 
 <details>
 <summary>Architecture, CLI flags and building from source</summary>
 
-- **How it works:** Connects to Star Citizen's local gRPC stream (`127.0.0.1:2942`, `sc.game.telemetry.v1.GameTelemetryService/TelemetryStream`), distils location, CrimeStat, aUEC, vehicle, and tracked contract into nullable JSON over WebSocket (`ws://127.0.0.1:2943/ws`), and pulls the live design system CSS from `https://tonightintheverse.srjwebster.com/design/system.css` (with an embedded fallback).
-- **Flags:**
-  - `--minimized` — Start hidden in the system tray
-  - `--headless` — Run in CLI mode with no window or tray icon
-  - `--mock` — Emit simulated Star Citizen telemetry without launching the game
-  - `--no-auto-update` — Disable automatic update checks
-  - `--allow-origin=...` — Comma-separated extra browser origins to allow (or `*`)
-- **Build from source (Docker):**
-  ```bash
-  ./build.sh
-  ```
-  Outputs `dist/tonight-telemetry.exe`, `dist/tonight-telemetry-setup.exe`, `dist/tonight-telemetry-linux-amd64`, and `dist/SHA256SUMS.txt`.
+**How it works.** Connects to Star Citizen's local gRPC stream (`127.0.0.1:2942`, `sc.game.telemetry.v1.GameTelemetryService/TelemetryStream`), distils location, CrimeStat, aUEC, vehicle and tracked contract into nullable JSON over WebSocket (`ws://127.0.0.1:2943/ws`), and pulls the live design system CSS from `https://tonightintheverse.srjwebster.com/design/system.css` (with an embedded fallback).
+
+**Flags**
+
+- `--minimized`: start hidden in the system tray
+- `--headless`: run in CLI mode with no window or tray icon
+- `--mock`: emit simulated Star Citizen telemetry without launching the game
+- `--no-auto-update`: disable automatic update checks
+- `--allow-origin=...`: comma-separated extra browser origins to allow, or `*`
+
+**Build from source (Docker)**
+
+```bash
+./build.sh
+```
+
+Outputs `dist/tonight-telemetry.exe`, `dist/tonight-telemetry-setup.exe`, `dist/tonight-telemetry-linux-amd64` and `dist/SHA256SUMS.txt`.
 
 </details>
