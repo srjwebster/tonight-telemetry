@@ -268,3 +268,84 @@ func TestBuildRawSnapshotRedactsPlayerNameAndDecodesUnknown(t *testing.T) {
 		t.Fatalf("expected decoded unknown field 42, got %+v", raw.UnknownFields)
 	}
 }
+
+func TestHubDecodesVitalsEnvironmentShipSystemsAndWeapons(t *testing.T) {
+	gear := telemetryv1.VehicleComponentDeploymentState_VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED
+	mm := telemetryv1.VehicleMasterMode_VEHICLE_MASTER_MODE_SCM
+	shipHealth := float32(0.95)
+	addr, stop := startFakeGRPC(t, func(stream telemetryv1.GameTelemetryService_TelemetryStreamServer) error {
+		_ = stream.Send(&telemetryv1.TelemetryStreamResponse{
+			Actor: &telemetryv1.ActorFrame{
+				Vitals: &telemetryv1.ActorVitals{
+					Health:          &telemetryv1.Gauge{Current: 99.8, Max: 100},
+					Thirst:          &telemetryv1.Gauge{Current: 84.5, Max: 100},
+					BodyTemperature: &telemetryv1.Gauge{Current: 36.5, Max: 100},
+					HeartRate:       62,
+				},
+				Environment: &telemetryv1.ActorEnvironment{
+					ExternalTemperature:  21,
+					BreathableAtmosphere: true,
+				},
+				State: &telemetryv1.ActorState{
+					Locomotion: telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED,
+					UecBalance: 3084971,
+				},
+			},
+			Vehicle: &telemetryv1.VehicleFrame{
+				State: &telemetryv1.VehicleState{
+					ClassName:     "ANVL_C8R_Pisces",
+					LightsEnabled: true,
+					Health:        &shipHealth,
+					MasterMode:    &telemetryv1.VehicleMasterModeState{Mode: mm},
+					Power:         &telemetryv1.VehiclePowerState{Powerplants: true, Engines: true, ShieldGenerators: false},
+					Shields:       &telemetryv1.VehicleShields{Level: 0.75},
+					Flight: &telemetryv1.VehicleFlight{
+						State:       &telemetryv1.VehicleFlightState{IsLanded: false, Gear: &gear},
+						Instruments: &telemetryv1.VehicleFlightInstruments{Speed: 120, HydrogenFuel: 0.9},
+					},
+				},
+			},
+			Weapons: &telemetryv1.WeaponsFrame{
+				Weapons: []*telemetryv1.WeaponState{
+					{Name: "BEHR_LaserCannon_S1", IsPowered: true, ReadyToFire: true},
+					{Name: "BEHR_LaserCannon_S1", IsPowered: false, ReadyToFire: false},
+				},
+				Countermeasures: []*telemetryv1.Countermeasures{
+					{Type: telemetryv1.Countermeasures_COUNTERMEASURE_TYPE_DECOY, Amount: 48},
+					{Type: telemetryv1.Countermeasures_COUNTERMEASURE_TYPE_NOISE, Amount: 5},
+				},
+			},
+		})
+		<-stream.Context().Done()
+		return nil
+	})
+	defer stop()
+
+	h := New(&GRPCSource{Address: addr}, Options{
+		StaleAfter:   time.Second,
+		SilenceAfter: time.Second,
+		Throttle:     10 * time.Millisecond,
+		RetryBackoff: []time.Duration{20 * time.Millisecond},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+
+	waitFor(t, 2*time.Second, func() bool {
+		s := h.Snapshot()
+		return s.GameConnected && s.Vitals != nil && s.ShipSystems != nil && s.Weapons != nil
+	})
+	s := h.Snapshot()
+	if s.Vitals.Thirst == nil || s.Vitals.Thirst.Current != 84.5 || s.Environment == nil || !s.Environment.Breathable {
+		t.Fatalf("unexpected vitals/env: %+v %+v", s.Vitals, s.Environment)
+	}
+	if s.ShipSystems.Power == nil || !s.ShipSystems.Power.Powerplants || s.ShipSystems.Power.ShieldGenerators {
+		t.Fatalf("unexpected ship power: %+v", s.ShipSystems.Power)
+	}
+	if s.ShipSystems.Flight == nil || s.ShipSystems.Flight.Gear == nil || *s.ShipSystems.Flight.Gear != "retracted" {
+		t.Fatalf("unexpected ship flight: %+v", s.ShipSystems.Flight)
+	}
+	if s.Weapons.TotalCount != 2 || s.Weapons.ArmedCount != 1 || s.Weapons.Decoys == nil || *s.Weapons.Decoys != 48 {
+		t.Fatalf("unexpected weapons: %+v", s.Weapons)
+	}
+}

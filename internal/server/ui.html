@@ -108,7 +108,8 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   var applyUpdateBtn = document.getElementById('applyUpdateBtn');
 
   openBtn.addEventListener('click', function () {
-    if (typeof window.tvOpenSite === 'function') { window.tvOpenSite(); }
+    if (typeof window.tvOpenPlanner === 'function') { window.tvOpenPlanner(); }
+    else if (typeof window.tvOpenSite === 'function') { window.tvOpenSite(); }
     else { window.open(SITE_URL, '_blank', 'noopener,noreferrer'); }
   });
   if (typeof window.tvHideToTray === 'function') {

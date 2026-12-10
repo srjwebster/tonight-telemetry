@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -113,30 +114,37 @@ func decodeUnknownBytes(b []byte, path string) []UnknownField {
 			}
 			uf.Varint = v
 			b = b[m:]
-		case protowire.Fixed32Type:
-			v, m := protowire.ConsumeFixed32(b)
-			if m < 0 {
-				return out
-			}
-			uf.SizeBytes = 4
-			uf.Varint = uint64(v)
+	case protowire.Fixed32Type:
+		v, m := protowire.ConsumeFixed32(b)
+		if m < 0 {
+			return out
+		}
+		uf.SizeBytes = 4
+		uf.Varint = uint64(v)
+		uf.Preview = fmt.Sprintf("float32=%.4g", math.Float32frombits(v))
+		b = b[m:]
+	case protowire.Fixed64Type:
+		v, m := protowire.ConsumeFixed64(b)
+		if m < 0 {
+			return out
+		}
+		uf.SizeBytes = 8
+		uf.Varint = v
+		uf.Preview = fmt.Sprintf("float64=%.6g", math.Float64frombits(v))
+		b = b[m:]
+	case protowire.BytesType:
+		v, m := protowire.ConsumeBytes(b)
+		if m < 0 {
+			return out
+		}
+		uf.SizeBytes = len(v)
+		if nested, ok := tryDecodeNested(v, fmt.Sprintf("%s.%d", path, num)); ok {
 			b = b[m:]
-		case protowire.Fixed64Type:
-			v, m := protowire.ConsumeFixed64(b)
-			if m < 0 {
-				return out
-			}
-			uf.SizeBytes = 8
-			uf.Varint = v
-			b = b[m:]
-		case protowire.BytesType:
-			v, m := protowire.ConsumeBytes(b)
-			if m < 0 {
-				return out
-			}
-			uf.SizeBytes = len(v)
-			uf.Preview = previewBytes(v)
-			b = b[m:]
+			out = append(out, nested...)
+			continue
+		}
+		uf.Preview = previewBytes(v)
+		b = b[m:]
 		default:
 			m := protowire.ConsumeFieldValue(num, typ, b)
 			if m < 0 {
@@ -168,29 +176,90 @@ func wireTypeName(t protowire.Type) string {
 	}
 }
 
+func tryDecodeNested(b []byte, path string) ([]UnknownField, bool) {
+	if len(b) < 2 || isPrintableUTF8(b) {
+		return nil, false
+	}
+	var out []UnknownField
+	rem := b
+	for len(rem) > 0 {
+		num, typ, n := protowire.ConsumeTag(rem)
+		if n < 0 || num <= 0 || num > 536870911 {
+			return nil, false
+		}
+		rem = rem[n:]
+		uf := UnknownField{
+			Path:     path,
+			FieldNum: int32(num),
+			WireType: wireTypeName(typ),
+		}
+		switch typ {
+		case protowire.VarintType:
+			v, m := protowire.ConsumeVarint(rem)
+			if m < 0 {
+				return nil, false
+			}
+			uf.Varint = v
+			rem = rem[m:]
+			out = append(out, uf)
+		case protowire.Fixed32Type:
+			v, m := protowire.ConsumeFixed32(rem)
+			if m < 0 {
+				return nil, false
+			}
+			uf.SizeBytes = 4
+			uf.Varint = uint64(v)
+			uf.Preview = fmt.Sprintf("float32=%.4g", math.Float32frombits(v))
+			rem = rem[m:]
+			out = append(out, uf)
+		case protowire.Fixed64Type:
+			v, m := protowire.ConsumeFixed64(rem)
+			if m < 0 {
+				return nil, false
+			}
+			uf.SizeBytes = 8
+			uf.Varint = v
+			uf.Preview = fmt.Sprintf("float64=%.6g", math.Float64frombits(v))
+			rem = rem[m:]
+			out = append(out, uf)
+		case protowire.BytesType:
+			v, m := protowire.ConsumeBytes(rem)
+			if m < 0 {
+				return nil, false
+			}
+			rem = rem[m:]
+			if nested, ok := tryDecodeNested(v, fmt.Sprintf("%s.%d", path, num)); ok {
+				out = append(out, nested...)
+			} else {
+				uf.SizeBytes = len(v)
+				uf.Preview = previewBytes(v)
+				out = append(out, uf)
+			}
+		default:
+			return nil, false
+		}
+	}
+	return out, len(out) > 0
+}
+
+func isPrintableUTF8(b []byte) bool {
+	if !utf8.Valid(b) {
+		return false
+	}
+	for _, r := range string(b) {
+		if r < 0x20 && r != '\t' && r != '\n' {
+			return false
+		}
+	}
+	return true
+}
+
 func previewBytes(b []byte) string {
 	if len(b) == 0 {
 		return ""
 	}
-	if utf8.Valid(b) {
-		printable := true
-		for _, r := range string(b) {
-			if r < 0x20 && r != '\t' && r != '\n' {
-				printable = false
-				break
-			}
-		}
-		if printable {
-			s := strings.TrimSpace(string(b))
-			if len(s) > 96 {
-				return s[:96] + "…"
-			}
-			return s
-		}
-	}
-	limit := len(b)
-	if limit > 24 {
-		return hex.EncodeToString(b[:24]) + "…"
+	if isPrintableUTF8(b) {
+		return strings.TrimSpace(string(b))
 	}
 	return hex.EncodeToString(b)
 }

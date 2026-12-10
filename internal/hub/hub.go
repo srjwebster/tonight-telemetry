@@ -249,6 +249,8 @@ type Hub struct {
 	actorAt       time.Time
 	vehicle       *telemetryv1.VehicleFrame
 	vehicleAt     time.Time
+	weapons       *telemetryv1.WeaponsFrame
+	weaponsAt     time.Time
 	game          *telemetryv1.GameFrame
 	gameAt        time.Time
 	lastFrameAt   time.Time
@@ -439,11 +441,16 @@ func (h *Hub) onFrame(frame *telemetryv1.TelemetryStreamResponse) {
 		h.actorAt = now
 		if frame.Actor.State != nil && frame.Actor.State.Locomotion != telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED && frame.Vehicle == nil {
 			h.vehicle = nil
+			h.weapons = nil
 		}
 	}
 	if frame.Vehicle != nil {
 		h.vehicle = frame.Vehicle
 		h.vehicleAt = now
+	}
+	if frame.Weapons != nil {
+		h.weapons = frame.Weapons
+		h.weaponsAt = now
 	}
 	if frame.Game != nil {
 		h.game = frame.Game
@@ -487,6 +494,7 @@ func (h *Hub) onDisconnect(err error) {
 	h.connected = false
 	h.actor = nil
 	h.vehicle = nil
+	h.weapons = nil
 	h.game = nil
 
 	if err != nil && !errors.Is(err, context.Canceled) {
@@ -535,6 +543,9 @@ func (h *Hub) tick() {
 	}
 	if h.vehicle != nil && now.Sub(h.vehicleAt) >= h.staleAfter {
 		h.vehicle = nil
+	}
+	if h.weapons != nil && now.Sub(h.weaponsAt) >= h.staleAfter {
+		h.weapons = nil
 	}
 	if h.game != nil && now.Sub(h.gameAt) >= h.staleAfter {
 		h.game = nil
@@ -607,25 +618,33 @@ func (h *Hub) buildLocked(now time.Time) Snapshot {
 		snap.MenuOpen = &menu
 	}
 
-	if h.actor != nil && h.actor.State != nil {
-		st := h.actor.State
-		cs := st.CrimeStat
-		snap.CrimeStat = &cs
-		uec := st.UecBalance
-		snap.UecBalance = &uec
-		if loc := locomotionString(st.Locomotion); loc != "" {
-			snap.Locomotion = &loc
+	if h.actor != nil {
+		if h.actor.Vitals != nil {
+			snap.Vitals = buildVitals(h.actor.Vitals)
 		}
-		if st.OperatorMode != nil {
-			if op := operatorModeString(*st.OperatorMode); op != "" {
-				snap.OperatorMode = &op
+		if h.actor.Environment != nil {
+			snap.Environment = buildEnvironment(h.actor.Environment)
+		}
+		if h.actor.State != nil {
+			st := h.actor.State
+			cs := st.CrimeStat
+			snap.CrimeStat = &cs
+			uec := st.UecBalance
+			snap.UecBalance = &uec
+			if loc := locomotionString(st.Locomotion); loc != "" {
+				snap.Locomotion = &loc
 			}
-		}
-		if st.Location != nil {
-			snap.Location = buildLocation(st.Location)
-		}
-		if st.TrackedContract != nil && st.TrackedContract.Details != nil {
-			snap.TrackedContract = buildContract(st.TrackedContract.Details)
+			if st.OperatorMode != nil {
+				if op := operatorModeString(*st.OperatorMode); op != "" {
+					snap.OperatorMode = &op
+				}
+			}
+			if st.Location != nil {
+				snap.Location = buildLocation(st.Location)
+			}
+			if st.TrackedContract != nil && st.TrackedContract.Details != nil {
+				snap.TrackedContract = buildContract(st.TrackedContract.Details)
+			}
 		}
 	}
 
@@ -642,9 +661,13 @@ func (h *Hub) buildLocked(now time.Time) Snapshot {
 		if ship.Name != nil || ship.ClassName != nil || ship.Manufacturer != nil || ship.Type != nil {
 			snap.Ship = ship
 		}
+		snap.ShipSystems = buildShipSystems(vs)
 		if vs.QuantumTravel != nil {
 			snap.Quantum = buildQuantum(vs.QuantumTravel)
 		}
+	}
+	if h.weapons != nil {
+		snap.Weapons = buildWeapons(h.weapons)
 	}
 
 	return snap
@@ -723,6 +746,156 @@ func buildQuantum(q *telemetryv1.VehicleQuantumTravel) *Quantum {
 		qt.RemainingDistanceM = &v
 	}
 	return qt
+}
+
+func buildGauge(g *telemetryv1.Gauge) *Gauge {
+	if g == nil {
+		return nil
+	}
+	return &Gauge{Current: g.Current, Max: g.Max}
+}
+
+func buildVitals(v *telemetryv1.ActorVitals) *Vitals {
+	hr := v.HeartRate
+	intox := v.IntoxicationLevel
+	bt := (*float32)(nil)
+	if v.BodyTemperature != nil {
+		val := v.BodyTemperature.Current
+		bt = &val
+	}
+	return &Vitals{
+		Health:       buildGauge(v.Health),
+		Oxygen:       buildGauge(v.Oxygen),
+		Hunger:       buildGauge(v.Hunger),
+		Thirst:       buildGauge(v.Thirst),
+		BodyTempC:    bt,
+		HeartRate:    &hr,
+		Intoxication: &intox,
+	}
+}
+
+func buildEnvironment(e *telemetryv1.ActorEnvironment) *Environment {
+	return &Environment{
+		ExternalTempC: e.ExternalTemperature,
+		RadiationRate: e.AmbientRadiationRate,
+		Breathable:    e.BreathableAtmosphere,
+	}
+}
+
+func buildShipSystems(vs *telemetryv1.VehicleState) *ShipSystems {
+	lights := vs.LightsEnabled
+	sys := &ShipSystems{
+		LightsEnabled: &lights,
+	}
+	if vs.Health != nil {
+		v := *vs.Health
+		sys.Health = &v
+	}
+	if vs.Shields != nil {
+		v := vs.Shields.Level
+		sys.ShieldLevel = &v
+	}
+	if vs.MasterMode != nil {
+		if m := masterModeString(vs.MasterMode.Mode); m != "" {
+			sys.MasterMode = &m
+		}
+	}
+	if vs.Power != nil {
+		p := vs.Power
+		sys.Power = &ShipPower{
+			Powerplants:      p.Powerplants,
+			Engines:          p.Engines,
+			Weapons:          p.Weapons,
+			Coolers:          p.Coolers,
+			LifeSupport:      p.LifeSupport,
+			Sensors:          p.Sensors,
+			ShieldGenerators: p.ShieldGenerators,
+		}
+	}
+	if vs.Flight != nil {
+		f := &ShipFlight{}
+		if vs.Flight.State != nil {
+			f.IsLanded = vs.Flight.State.IsLanded
+			if vs.Flight.State.Gear != nil {
+				if g := deploymentStateString(*vs.Flight.State.Gear); g != "" {
+					f.Gear = &g
+				}
+			}
+			if vs.Flight.State.Vtol != nil {
+				if v := deploymentStateString(*vs.Flight.State.Vtol); v != "" {
+					f.VTOL = &v
+				}
+			}
+		}
+		if vs.Flight.Instruments != nil {
+			ins := vs.Flight.Instruments
+			spd, h2, radAlt, hdg := ins.Speed, ins.HydrogenFuel, ins.RadarAltitude, ins.Heading
+			f.Speed = &spd
+			f.HydrogenFuel = &h2
+			f.RadarAltitude = &radAlt
+			f.Heading = &hdg
+			if ins.QuantumFuel != nil {
+				qf := *ins.QuantumFuel
+				f.QuantumFuel = &qf
+			}
+		}
+		sys.Flight = f
+	}
+	return sys
+}
+
+func buildWeapons(w *telemetryv1.WeaponsFrame) *WeaponsSummary {
+	armed := 0
+	for _, wp := range w.Weapons {
+		if wp.IsPowered && wp.ReadyToFire {
+			armed++
+		}
+	}
+	var decoys, noise *uint32
+	for _, cm := range w.Countermeasures {
+		amt := cm.Amount
+		switch cm.Type {
+		case telemetryv1.Countermeasures_COUNTERMEASURE_TYPE_DECOY:
+			decoys = &amt
+		case telemetryv1.Countermeasures_COUNTERMEASURE_TYPE_NOISE:
+			noise = &amt
+		}
+	}
+	return &WeaponsSummary{
+		PresetName: cleanText(w.PresetName),
+		ArmedCount: armed,
+		TotalCount: len(w.Weapons),
+		Decoys:     decoys,
+		Noise:      noise,
+	}
+}
+
+func deploymentStateString(s telemetryv1.VehicleComponentDeploymentState) string {
+	switch s {
+	case telemetryv1.VehicleComponentDeploymentState_VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTED:
+		return "retracted"
+	case telemetryv1.VehicleComponentDeploymentState_VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYING:
+		return "deploying"
+	case telemetryv1.VehicleComponentDeploymentState_VEHICLE_COMPONENT_DEPLOYMENT_STATE_DEPLOYED:
+		return "deployed"
+	case telemetryv1.VehicleComponentDeploymentState_VEHICLE_COMPONENT_DEPLOYMENT_STATE_RETRACTING:
+		return "retracting"
+	default:
+		return ""
+	}
+}
+
+func masterModeString(m telemetryv1.VehicleMasterMode) string {
+	switch m {
+	case telemetryv1.VehicleMasterMode_VEHICLE_MASTER_MODE_NAVIGATION:
+		return "navigation"
+	case telemetryv1.VehicleMasterMode_VEHICLE_MASTER_MODE_SCM:
+		return "scm"
+	case telemetryv1.VehicleMasterMode_VEHICLE_MASTER_MODE_STEALTH:
+		return "stealth"
+	default:
+		return ""
+	}
 }
 
 func gameStateString(s telemetryv1.GameState) string {

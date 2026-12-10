@@ -41,25 +41,88 @@ type Contract struct {
 	EndsAtUnixMs        *int64  `json:"endsAtUnixMs"`
 }
 
+type Gauge struct {
+	Current float32 `json:"current"`
+	Max     float32 `json:"max"`
+}
+
+type Vitals struct {
+	Health       *Gauge   `json:"health"`
+	Oxygen       *Gauge   `json:"oxygen"`
+	Hunger       *Gauge   `json:"hunger"`
+	Thirst       *Gauge   `json:"thirst"`
+	BodyTempC    *float32 `json:"bodyTempC"`
+	HeartRate    *float32 `json:"heartRate"`
+	Intoxication *int32   `json:"intoxication"`
+}
+
+type Environment struct {
+	ExternalTempC float32 `json:"externalTempC"`
+	RadiationRate float32 `json:"radiationRate"`
+	Breathable    bool    `json:"breathable"`
+}
+
+type ShipPower struct {
+	Powerplants      bool `json:"powerplants"`
+	Engines          bool `json:"engines"`
+	Weapons          bool `json:"weapons"`
+	Coolers          bool `json:"coolers"`
+	LifeSupport      bool `json:"lifeSupport"`
+	Sensors          bool `json:"sensors"`
+	ShieldGenerators bool `json:"shieldGenerators"`
+}
+
+type ShipFlight struct {
+	IsLanded      bool     `json:"isLanded"`
+	Gear          *string  `json:"gear"`
+	VTOL          *string  `json:"vtol"`
+	Speed         *float32 `json:"speed"`
+	HydrogenFuel  *float32 `json:"hydrogenFuel"`
+	QuantumFuel   *float32 `json:"quantumFuel"`
+	RadarAltitude *float32 `json:"radarAltitude"`
+	Heading       *float32 `json:"heading"`
+}
+
+type ShipSystems struct {
+	LightsEnabled *bool       `json:"lightsEnabled"`
+	MasterMode    *string     `json:"masterMode"`
+	Health        *float32    `json:"health"`
+	ShieldLevel   *float32    `json:"shieldLevel"`
+	Power         *ShipPower  `json:"power"`
+	Flight        *ShipFlight `json:"flight"`
+}
+
+type WeaponsSummary struct {
+	PresetName *string `json:"presetName"`
+	ArmedCount int     `json:"armedCount"`
+	TotalCount int     `json:"totalCount"`
+	Decoys     *uint32 `json:"decoys"`
+	Noise      *uint32 `json:"noise"`
+}
+
 // Snapshot is the stable, nullable JSON state pushed to the web app.
 // Never includes player names or raw internal tokens.
 type Snapshot struct {
-	Protocol        int       `json:"protocol"`
-	HelperVersion   string    `json:"helperVersion"`
-	GameConnected   bool      `json:"gameConnected"`
-	SchemaWarning   *string   `json:"schemaWarning"`
-	UpdatedAt       int64     `json:"updatedAt"`
-	GameState       *string   `json:"gameState"`
-	GameMode        *string   `json:"gameMode"`
-	MenuOpen        *bool     `json:"menuOpen"`
-	Location        *Location `json:"location"`
-	CrimeStat       *uint32   `json:"crimeStat"`
-	UecBalance      *int64    `json:"uecBalance"`
-	Locomotion      *string   `json:"locomotion"`
-	OperatorMode    *string   `json:"operatorMode"`
-	Ship            *Ship     `json:"ship"`
-	Quantum         *Quantum  `json:"quantum"`
-	TrackedContract *Contract `json:"trackedContract"`
+	Protocol        int             `json:"protocol"`
+	HelperVersion   string          `json:"helperVersion"`
+	GameConnected   bool            `json:"gameConnected"`
+	SchemaWarning   *string         `json:"schemaWarning"`
+	UpdatedAt       int64           `json:"updatedAt"`
+	GameState       *string         `json:"gameState"`
+	GameMode        *string         `json:"gameMode"`
+	MenuOpen        *bool           `json:"menuOpen"`
+	Location        *Location       `json:"location"`
+	CrimeStat       *uint32         `json:"crimeStat"`
+	UecBalance      *int64          `json:"uecBalance"`
+	Locomotion      *string         `json:"locomotion"`
+	OperatorMode    *string         `json:"operatorMode"`
+	Vitals          *Vitals         `json:"vitals"`
+	Environment     *Environment    `json:"environment"`
+	Ship            *Ship           `json:"ship"`
+	ShipSystems     *ShipSystems    `json:"shipSystems"`
+	Weapons         *WeaponsSummary `json:"weapons"`
+	Quantum         *Quantum        `json:"quantum"`
+	TrackedContract *Contract       `json:"trackedContract"`
 }
 
 func (s Snapshot) semanticKey() string {

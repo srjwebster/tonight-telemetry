@@ -7,7 +7,9 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -132,17 +134,33 @@ func openBrowser(url string) {
 	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
+// webViewDataPath returns a persistent per-user WebView2 profile folder under
+// %LocalAppData%\TonightInTheVerse\WebView2 so localStorage and login sessions
+// survive restarts and self-updates.
+func webViewDataPath() string {
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		return ""
+	}
+	dir := filepath.Join(base, "TonightInTheVerse", "WebView2")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ""
+	}
+	return dir
+}
+
 func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, u *updater.Updater, localURL, siteURL string, startMinimized bool, hiddenFlag *atomic.Bool) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		Debug:     false,
+		DataPath:  webViewDataPath(),
 		AutoFocus: true,
 		WindowOptions: webview2.WindowOptions{
-			Title:  "Tonight in the Verse · Telemetry Helper",
-			Width:  540,
-			Height: 540,
+			Title:  "Tonight in the Verse",
+			Width:  1024,
+			Height: 780,
 			Center: true,
 		},
 	})
@@ -198,10 +216,13 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, u *updat
 			})
 		}
 
+		_ = w.Bind("tvOpenPlanner", func() {
+			w.Dispatch(func() { w.Navigate(siteURL) })
+		})
 		_ = w.Bind("tvOpenSite", func() { openBrowser(siteURL) })
 		_ = w.Bind("tvHideToTray", func() { hideWindow() })
 		_ = w.Bind("tvQuit", func() { quitAll() })
-		w.Navigate(localURL)
+		w.Navigate(siteURL)
 		if startMinimized {
 			procShowWindow.Call(hwnd, swHide)
 		}
@@ -217,16 +238,25 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, u *updat
 		mStatus := systray.AddMenuItem("Waiting for Star Citizen...", "")
 		mStatus.Disable()
 		systray.AddSeparator()
-		mShow := systray.AddMenuItem("Show telemetry window", "Show or restore the status window")
-		mOpen := systray.AddMenuItem("Open Tonight in the Verse", "Open the web planner in your browser")
+		mShow := systray.AddMenuItem("Open planner", "Show Tonight in the Verse")
+		mTelemetry := systray.AddMenuItem("Telemetry & updates", "Show local telemetry status and updater")
+		mOpen := systray.AddMenuItem("Open in browser", "Open Tonight in the Verse in your default browser")
 		mUpdate := systray.AddMenuItem("Check for updates", "Check GitHub Releases for a newer version")
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("Quit", "Stop the telemetry helper")
 
+		navigateAndShow := func(target string) {
+			if w != nil {
+				w.Dispatch(func() { w.Navigate(target) })
+			}
+			showWindow()
+		}
+
 		systray.SetOnClick(func(_ systray.IMenu) { showWindow() })
 		systray.SetOnDClick(func(_ systray.IMenu) { showWindow() })
 
-		mShow.Click(func() { showWindow() })
+		mShow.Click(func() { navigateAndShow(siteURL) })
+		mTelemetry.Click(func() { navigateAndShow(localURL) })
 		mOpen.Click(func() { openBrowser(siteURL) })
 		mUpdate.Click(func() {
 			if u == nil {
