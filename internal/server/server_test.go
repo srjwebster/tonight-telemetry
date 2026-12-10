@@ -156,3 +156,72 @@ func TestSystemCSSFetchesLiveAndFallsBack(t *testing.T) {
 		t.Fatalf("expected embedded fallback CSS, got %q", string(buf2[:n2]))
 	}
 }
+
+func TestDetailPageAndLocalOnlyRawStream(t *testing.T) {
+	h := hub.New(&hub.MockSource{Interval: 40 * time.Millisecond}, hub.Options{
+		HelperVersion: "0.1.0-test",
+		Throttle:      10 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+
+	s := New(h, "127.0.0.1:2942", "127.0.0.1:2943", nil)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	// /detail HTML page renders
+	res, err := http.Get(ts.URL + "/detail")
+	if err != nil {
+		t.Fatalf("get /detail: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for /detail, got %d", res.StatusCode)
+	}
+
+	// /detail/raw rejects non-local origins
+	remoteReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/detail/raw", nil)
+	remoteReq.Header.Set("Origin", "https://tonightintheverse.com")
+	remoteRes, err := http.DefaultClient.Do(remoteReq)
+	if err != nil {
+		t.Fatalf("remote /detail/raw: %v", err)
+	}
+	_ = remoteRes.Body.Close()
+	if remoteRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote /detail/raw, got %d", remoteRes.StatusCode)
+	}
+
+	// /detail/ws rejects non-local origins and streams raw frames locally
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/detail/ws"
+	if _, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": []string{"https://tonightintheverse.com"}}); err == nil {
+		t.Fatalf("expected remote /detail/ws dial to fail")
+	} else if resp != nil && resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote /detail/ws, got %d", resp.StatusCode)
+	}
+
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Origin": []string{"http://127.0.0.1:2943"}})
+	if err != nil {
+		t.Fatalf("dial local /detail/ws: %v", err)
+	}
+	defer conn.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var raw hub.RawSnapshot
+	for time.Now().Before(deadline) {
+		_ = conn.SetReadDeadline(deadline)
+		_, msg, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("read /detail/ws: %v", err)
+		}
+		if err := json.Unmarshal(msg, &raw); err != nil {
+			t.Fatalf("unmarshal raw snapshot: %v", err)
+		}
+		if raw.GameConnected && len(raw.Frame) > 0 {
+			break
+		}
+	}
+	if !raw.GameConnected || len(raw.Frame) == 0 {
+		t.Fatalf("did not receive live raw frame over /detail/ws: %+v", raw)
+	}
+}

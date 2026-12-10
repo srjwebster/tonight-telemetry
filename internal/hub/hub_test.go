@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type fakeTelemetryServer struct {
@@ -237,4 +238,33 @@ type failingSource struct {
 
 func (f *failingSource) Stream(_ context.Context, _ func(*telemetryv1.TelemetryStreamResponse)) error {
 	return errors.Join(f.err)
+}
+
+func TestBuildRawSnapshotRedactsPlayerNameAndDecodesUnknown(t *testing.T) {
+	frame := &telemetryv1.TelemetryStreamResponse{
+		Actor: &telemetryv1.ActorFrame{
+			State: &telemetryv1.ActorState{
+				UecBalance: 12345,
+				PlayerName: "SecretHandleShouldNotAppear",
+			},
+		},
+	}
+	var unk []byte
+	unk = protowire.AppendTag(unk, 42, protowire.BytesType)
+	unk = protowire.AppendString(unk, "extra-field-value")
+	frame.ProtoReflect().SetUnknown(unk)
+
+	raw := buildRawSnapshot(frame, 7, time.UnixMilli(1700000000000))
+	if !raw.GameConnected || raw.FrameCount != 7 {
+		t.Fatalf("unexpected raw header: %+v", raw)
+	}
+	if strings.Contains(string(raw.Frame), "SecretHandleShouldNotAppear") {
+		t.Fatalf("player_name leaked into raw frame: %s", raw.Frame)
+	}
+	if !strings.Contains(string(raw.Frame), `"uec_balance":"12345"`) && !strings.Contains(string(raw.Frame), `"uec_balance":12345`) {
+		t.Fatalf("expected uec_balance in raw frame: %s", raw.Frame)
+	}
+	if len(raw.UnknownFields) != 1 || raw.UnknownFields[0].FieldNum != 42 || raw.UnknownFields[0].Preview != "extra-field-value" {
+		t.Fatalf("expected decoded unknown field 42, got %+v", raw.UnknownFields)
+	}
 }

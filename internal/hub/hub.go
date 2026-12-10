@@ -253,12 +253,16 @@ type Hub struct {
 	gameAt        time.Time
 	lastFrameAt   time.Time
 
-	snapshot     Snapshot
-	lastSentKey  string
-	lastSentAt   time.Time
-	dirty        bool
-	subs         map[chan Snapshot]struct{}
-	subsMu       sync.Mutex
+	snapshot      Snapshot
+	lastSentKey   string
+	lastSentAt    time.Time
+	dirty         bool
+	subs          map[chan Snapshot]struct{}
+	rawSnapshot   RawSnapshot
+	rawCount      uint64
+	lastRawSentAt time.Time
+	rawSubs       map[chan RawSnapshot]struct{}
+	subsMu        sync.Mutex
 }
 
 func New(source StreamSource, opts Options) *Hub {
@@ -293,6 +297,7 @@ func New(source StreamSource, opts Options) *Hub {
 		now:          opts.Now,
 		log:          opts.OnLog,
 		subs:         make(map[chan Snapshot]struct{}),
+		rawSubs:      make(map[chan RawSnapshot]struct{}),
 	}
 	h.snapshot = h.buildLocked(h.now())
 	h.lastSentKey = h.snapshot.semanticKey()
@@ -303,6 +308,30 @@ func (h *Hub) Snapshot() Snapshot {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.snapshot
+}
+
+func (h *Hub) RawSnapshot() RawSnapshot {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.rawSnapshot
+}
+
+func (h *Hub) SubscribeRaw() (<-chan RawSnapshot, func()) {
+	ch := make(chan RawSnapshot, 8)
+	h.subsMu.Lock()
+	h.rawSubs[ch] = struct{}{}
+	h.subsMu.Unlock()
+
+	ch <- h.RawSnapshot()
+
+	return ch, func() {
+		h.subsMu.Lock()
+		if _, ok := h.rawSubs[ch]; ok {
+			delete(h.rawSubs, ch)
+			close(ch)
+		}
+		h.subsMu.Unlock()
+	}
 }
 
 func (h *Hub) Subscribe() (<-chan Snapshot, func()) {
@@ -421,6 +450,14 @@ func (h *Hub) onFrame(frame *telemetryv1.TelemetryStreamResponse) {
 		h.gameAt = now
 	}
 
+	h.rawCount++
+	rawSnap := buildRawSnapshot(frame, h.rawCount, now)
+	h.rawSnapshot = rawSnap
+	shouldSendRaw := now.Sub(h.lastRawSentAt) >= h.throttle
+	if shouldSendRaw {
+		h.lastRawSentAt = now
+	}
+
 	next := h.buildLocked(now)
 	key := next.semanticKey()
 	if key != h.lastSentKey {
@@ -437,6 +474,9 @@ func (h *Hub) onFrame(frame *telemetryv1.TelemetryStreamResponse) {
 
 	if shouldSend {
 		h.broadcast(next)
+	}
+	if shouldSendRaw {
+		h.broadcastRaw(rawSnap)
 	}
 }
 
@@ -460,6 +500,14 @@ func (h *Hub) onDisconnect(err error) {
 		h.log("Star Citizen telemetry stream disconnected; waiting for game")
 	}
 
+	h.rawSnapshot = RawSnapshot{
+		GameConnected: false,
+		ReceivedAt:    now.UnixMilli(),
+		FrameCount:    h.rawCount,
+	}
+	rawSnap := h.rawSnapshot
+	h.lastRawSentAt = now
+
 	next := h.buildLocked(now)
 	key := next.semanticKey()
 	changed := key != h.lastSentKey
@@ -473,6 +521,9 @@ func (h *Hub) onDisconnect(err error) {
 
 	if changed {
 		h.broadcast(next)
+	}
+	if wasConnected {
+		h.broadcastRaw(rawSnap)
 	}
 }
 
@@ -509,18 +560,26 @@ func (h *Hub) tick() {
 }
 
 func (h *Hub) broadcast(s Snapshot) {
-	h.subsMu.Lock()
-	defer h.subsMu.Unlock()
-	for ch := range h.subs {
+	broadcastTo(&h.subsMu, h.subs, s)
+}
+
+func (h *Hub) broadcastRaw(s RawSnapshot) {
+	broadcastTo(&h.subsMu, h.rawSubs, s)
+}
+
+func broadcastTo[T any](mu *sync.Mutex, subs map[chan T]struct{}, v T) {
+	mu.Lock()
+	defer mu.Unlock()
+	for ch := range subs {
 		select {
-		case ch <- s:
+		case ch <- v:
 		default:
 			select {
 			case <-ch:
 			default:
 			}
 			select {
-			case ch <- s:
+			case ch <- v:
 			default:
 			}
 		}

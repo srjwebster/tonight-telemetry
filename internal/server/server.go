@@ -22,21 +22,25 @@ const DefaultSiteURL = "https://tonightintheverse.srjwebster.com/"
 //go:embed ui.html
 var uiHTML string
 
+//go:embed detail.html
+var detailHTML string
+
 //go:embed fallback-system.css
 var fallbackSystemCSS string
 
 type Server struct {
-	hub          *hub.Hub
-	updater      *updater.Updater
-	gameAddress  string
-	listenAddr   string
-	designCSSURL string
-	extraOrigins []string
-	allowAll     bool
-	upgrader     websocket.Upgrader
-	cssMu        sync.Mutex
-	cssBody      string
-	cssAt        time.Time
+	hub           *hub.Hub
+	updater       *updater.Updater
+	gameAddress   string
+	listenAddr    string
+	designCSSURL  string
+	extraOrigins  []string
+	allowAll      bool
+	upgrader      websocket.Upgrader
+	localUpgrader websocket.Upgrader
+	cssMu         sync.Mutex
+	cssBody       string
+	cssAt         time.Time
 }
 
 func (s *Server) SetDesignCSSURL(u string) {
@@ -76,6 +80,13 @@ func New(h *hub.Hub, gameAddress, listenAddr string, extraOrigins []string) *Ser
 			return s.OriginAllowed(r.Header.Get("Origin"))
 		},
 	}
+	s.localUpgrader = websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 8192,
+		CheckOrigin: func(r *http.Request) bool {
+			return isLocalOrigin(r.Header.Get("Origin"))
+		},
+	}
 	return s
 }
 
@@ -109,6 +120,9 @@ func (s *Server) OriginAllowed(origin string) bool {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/detail", s.handleDetail)
+	mux.HandleFunc("/detail/raw", s.handleDetailRaw)
+	mux.HandleFunc("/detail/ws", s.handleDetailWS)
 	mux.HandleFunc("/system.css", s.handleSystemCSS)
 	mux.HandleFunc("/status", s.handleStatus)
 	mux.HandleFunc("/ws", s.handleWS)
@@ -234,13 +248,35 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	conn, err := s.upgrader.Upgrade(w, r, nil)
+	streamWS(w, r, &s.upgrader, s.hub.Subscribe)
+}
+
+func (s *Server) handleDetailWS(w http.ResponseWriter, r *http.Request) {
+	streamWS(w, r, &s.localUpgrader, s.hub.SubscribeRaw)
+}
+
+func (s *Server) handleDetailRaw(w http.ResponseWriter, r *http.Request) {
+	if !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(s.hub.RawSnapshot())
+}
+
+func streamWS[T any](w http.ResponseWriter, r *http.Request, upgrader *websocket.Upgrader, subscribe func() (<-chan T, func())) {
+	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	ch, unsub := s.hub.Subscribe()
+	ch, unsub := subscribe()
 	defer unsub()
 
 	done := make(chan struct{})
@@ -270,12 +306,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
-		case snap, ok := <-ch:
+		case msg, ok := <-ch:
 			if !ok {
 				return
 			}
 			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if err := conn.WriteJSON(snap); err != nil {
+			if err := conn.WriteJSON(msg); err != nil {
 				return
 			}
 		}
@@ -332,6 +368,21 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		"{{LISTEN_ADDR}}", html.EscapeString(s.listenAddr),
 		"{{SITE_URL_JSON}}", string(siteJSON),
 	).Replace(uiHTML)
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(body))
+}
+
+func (s *Server) handleDetail(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	body := strings.NewReplacer(
+		"{{GAME_ADDR}}", html.EscapeString(s.gameAddress),
+		"{{LISTEN_ADDR}}", html.EscapeString(s.listenAddr),
+	).Replace(detailHTML)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
