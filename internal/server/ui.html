@@ -20,6 +20,14 @@ header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content:
 .auto-check { font-size: 13px; }
 .auto-check input { width: 16px; height: 16px; }
 code { font-size: 12px; background: var(--surface-inset); padding: 1px 5px; }
+.setup-box { display: flex; flex-direction: column; gap: var(--space-3); }
+.setup-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding-top: var(--space-2); border-top: var(--rule-hairline) solid var(--line); }
+.setup-row:first-child { padding-top: 0; border-top: 0; }
+.setup-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 14rem; }
+.setup-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.setup-path { word-break: break-all; }
+.setup-custom { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; padding-top: var(--space-2); border-top: var(--rule-hairline) solid var(--line); }
+.setup-custom input { flex: 1 1 12rem; min-width: 0; padding: 6px 8px; border: var(--rule-hairline) solid var(--line); background: var(--surface-inset); color: inherit; font: inherit; font-size: 12px; }
 footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-2); padding-top: var(--space-2); border-top: var(--rule-hairline) solid var(--line); }
 [hidden] { display: none !important; }
 </style>
@@ -59,6 +67,36 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
       <button class="tv-button" id="hideBtn" type="button" hidden>Hide to tray</button>
     </div>
   </section>
+
+  <details class="tv-disclosure" id="setupDetails" open>
+    <summary>Telemetry setup (4.10.3 &amp; 5.0.0)</summary>
+    <div class="setup-box">
+      <div class="setup-row">
+        <div class="setup-info">
+          <div class="setup-head">
+            <strong>4.10.3 Environment</strong>
+            <span class="tv-tag tv-tag--caution" id="envBadge">Checking...</span>
+          </div>
+          <span class="tv-small tv-muted" id="envMeta"><code>GRPC_CLIENT_SERVER_ENABLED</code></span>
+        </div>
+        <div class="tv-actions">
+          <button class="tv-button" id="envSetBtn" type="button">Enable</button>
+          <button class="tv-button" id="envUnsetBtn" type="button">Unset</button>
+        </div>
+      </div>
+
+      <div id="cfgList" class="setup-box">
+        <p class="tv-small tv-muted">Checking Star Citizen 5.0.0 <code>user.cfg</code>...</p>
+      </div>
+
+      <div class="setup-custom">
+        <input id="customCfgInput" type="text" placeholder="Custom StarCitizen folder or user.cfg path">
+        <button class="tv-button" id="checkCfgBtn" type="button">Check path</button>
+        <button class="tv-button" id="refreshCfgBtn" type="button">Refresh</button>
+      </div>
+      <p class="tv-small tv-muted" id="setupNote" hidden></p>
+    </div>
+  </details>
 
   <details class="tv-disclosure">
     <summary>Connection &amp; update details</summary>
@@ -106,6 +144,15 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   var autoUpdateBox = document.getElementById('autoUpdateBox');
   var checkUpdateBtn = document.getElementById('checkUpdateBtn');
   var applyUpdateBtn = document.getElementById('applyUpdateBtn');
+  var envBadge = document.getElementById('envBadge');
+  var envMeta = document.getElementById('envMeta');
+  var envSetBtn = document.getElementById('envSetBtn');
+  var envUnsetBtn = document.getElementById('envUnsetBtn');
+  var cfgList = document.getElementById('cfgList');
+  var customCfgInput = document.getElementById('customCfgInput');
+  var checkCfgBtn = document.getElementById('checkCfgBtn');
+  var refreshCfgBtn = document.getElementById('refreshCfgBtn');
+  var setupNote = document.getElementById('setupNote');
 
   openBtn.addEventListener('click', function () {
     if (typeof window.tvOpenPlanner === 'function') { window.tvOpenPlanner(); }
@@ -245,6 +292,156 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   });
   pollUpdate();
   setInterval(pollUpdate, 15000);
+
+  function showSetupNote(msg) {
+    if (!msg) { setupNote.hidden = true; setupNote.textContent = ''; return; }
+    setupNote.hidden = false;
+    setupNote.textContent = msg;
+  }
+
+  function renderTelemetryConfig(data) {
+    if (!data) return;
+    var env = data.env || {};
+    if (env.enabled) {
+      envBadge.textContent = 'Enabled';
+      envBadge.className = 'tv-tag tv-tag--ok';
+    } else if (env.value) {
+      envBadge.textContent = 'Disabled (' + env.value + ')';
+      envBadge.className = 'tv-tag tv-tag--caution';
+    } else {
+      envBadge.textContent = 'Not set';
+      envBadge.className = 'tv-tag tv-tag--caution';
+    }
+    var src = env.source ? ' · ' + env.source + ' env' : '';
+    envMeta.innerHTML = '<code>' + (env.variable || 'GRPC_CLIENT_SERVER_ENABLED') + '</code>' + (env.value ? ' = <code>' + env.value + '</code>' : '') + src;
+    envSetBtn.disabled = !!env.enabled;
+    envUnsetBtn.disabled = !env.userValue && !env.processValue;
+
+    cfgList.textContent = '';
+    var configs = Array.isArray(data.configs) ? data.configs : [];
+    if (!configs.length) {
+      var empty = document.createElement('p');
+      empty.className = 'tv-small tv-muted';
+      empty.textContent = 'No Star Citizen 5.0.0 install detected automatically. Enter a StarCitizen folder or user.cfg path below.';
+      cfgList.appendChild(empty);
+      return;
+    }
+
+    configs.forEach(function (ch) {
+      var row = document.createElement('div');
+      row.className = 'setup-row';
+
+      var info = document.createElement('div');
+      info.className = 'setup-info';
+
+      var head = document.createElement('div');
+      head.className = 'setup-head';
+      var title = document.createElement('strong');
+      title.textContent = '5.0.0 ' + (ch.channel || 'Config');
+      var badge = document.createElement('span');
+      if (ch.enabled) {
+        badge.className = 'tv-tag tv-tag--ok';
+        badge.textContent = 'Enabled';
+      } else if (ch.exists && ch.value) {
+        badge.className = 'tv-tag tv-tag--caution';
+        badge.textContent = 'Disabled (' + ch.value + ')';
+      } else if (ch.exists) {
+        badge.className = 'tv-tag tv-tag--caution';
+        badge.textContent = 'Not set in user.cfg';
+      } else {
+        badge.className = 'tv-tag tv-tag--caution';
+        badge.textContent = 'No user.cfg';
+      }
+      head.appendChild(title);
+      head.appendChild(badge);
+
+      var pathEl = document.createElement('span');
+      pathEl.className = 'tv-small tv-muted setup-path';
+      pathEl.textContent = ch.configPath;
+
+      info.appendChild(head);
+      info.appendChild(pathEl);
+
+      var actions = document.createElement('div');
+      actions.className = 'tv-actions';
+
+      var setBtn = document.createElement('button');
+      setBtn.type = 'button';
+      setBtn.className = 'tv-button';
+      setBtn.textContent = 'Enable';
+      setBtn.disabled = !!ch.enabled;
+      setBtn.addEventListener('click', function () {
+        updateCfg(ch.configPath, true);
+      });
+
+      var unsetBtn = document.createElement('button');
+      unsetBtn.type = 'button';
+      unsetBtn.className = 'tv-button';
+      unsetBtn.textContent = 'Unset';
+      unsetBtn.disabled = !ch.exists || (!ch.enabled && !ch.value);
+      unsetBtn.addEventListener('click', function () {
+        updateCfg(ch.configPath, false);
+      });
+
+      actions.appendChild(setBtn);
+      actions.appendChild(unsetBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      cfgList.appendChild(row);
+    });
+  }
+
+  function loadTelemetryConfig() {
+    var q = customCfgInput.value.trim();
+    var url = '/telemetry-config' + (q ? '?path=' + encodeURIComponent(q) : '');
+    fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('Failed to check telemetry config');
+      return r.json();
+    }).then(renderTelemetryConfig).catch(function (err) {
+      showSetupNote(err.message || 'Could not inspect telemetry config.');
+    });
+  }
+
+  function updateEnv(enabled) {
+    showSetupNote('');
+    fetch('/telemetry-config/env', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: enabled, customPath: customCfgInput.value.trim() })
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || 'Failed to update environment'); });
+      return r.json();
+    }).then(function (data) {
+      renderTelemetryConfig(data);
+      showSetupNote((enabled ? 'Enabled' : 'Unset') + ' GRPC_CLIENT_SERVER_ENABLED. Restart Star Citizen / RSI Launcher to apply.');
+    }).catch(function (err) {
+      showSetupNote(err.message);
+    });
+  }
+
+  function updateCfg(path, enabled) {
+    showSetupNote('');
+    fetch('/telemetry-config/cfg', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: path, enabled: enabled, customPath: customCfgInput.value.trim() })
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || 'Failed to update user.cfg'); });
+      return r.json();
+    }).then(function (data) {
+      renderTelemetryConfig(data);
+      showSetupNote((enabled ? 'Enabled' : 'Unset') + ' server.game.telemetry.enabled in user.cfg. Restart Star Citizen to apply.');
+    }).catch(function (err) {
+      showSetupNote(err.message);
+    });
+  }
+
+  envSetBtn.addEventListener('click', function () { updateEnv(true); });
+  envUnsetBtn.addEventListener('click', function () { updateEnv(false); });
+  checkCfgBtn.addEventListener('click', function () { showSetupNote(''); loadTelemetryConfig(); });
+  refreshCfgBtn.addEventListener('click', function () { showSetupNote(''); loadTelemetryConfig(); });
+
+  loadTelemetryConfig();
   connect();
 })();
 </script>

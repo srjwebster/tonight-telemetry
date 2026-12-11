@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/srjwebster/tonight-telemetry/internal/hub"
+	"github.com/srjwebster/tonight-telemetry/internal/scconfig"
 	"github.com/srjwebster/tonight-telemetry/internal/updater"
 )
 
@@ -130,6 +131,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/update/check", s.handleUpdateCheck)
 	mux.HandleFunc("/update/apply", s.handleUpdateApply)
 	mux.HandleFunc("/update/auto", s.handleUpdateAuto)
+	mux.HandleFunc("/telemetry-config", s.handleTelemetryConfig)
+	mux.HandleFunc("/telemetry-config/env", s.handleTelemetryConfigEnv)
+	mux.HandleFunc("/telemetry-config/cfg", s.handleTelemetryConfigCfg)
 	return mux
 }
 
@@ -205,6 +209,74 @@ func (s *Server) handleUpdateAuto(w http.ResponseWriter, r *http.Request) {
 	}
 	s.updater.SetAutoUpdate(body.AutoUpdate)
 	s.handleUpdateState(w, r)
+}
+
+func (s *Server) handleTelemetryConfig(w http.ResponseWriter, r *http.Request) {
+	if !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(scconfig.Inspect(r.URL.Query().Get("path")))
+}
+
+func (s *Server) handleTelemetryConfigEnv(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var body struct {
+		Enabled    bool   `json:"enabled"`
+		CustomPath string `json:"customPath"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if err := scconfig.SetEnvTelemetry(body.Enabled); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(scconfig.Inspect(body.CustomPath))
+}
+
+func (s *Server) handleTelemetryConfigCfg(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var body struct {
+		Path       string `json:"path"`
+		Enabled    bool   `json:"enabled"`
+		CustomPath string `json:"customPath"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	target := strings.TrimSpace(body.Path)
+	if target == "" {
+		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	if err := scconfig.UpdateUserCfg(target, body.Enabled); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	custom := strings.TrimSpace(body.CustomPath)
+	if custom == "" {
+		custom = target
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(scconfig.Inspect(custom))
 }
 
 func (s *Server) writeCORS(w http.ResponseWriter, r *http.Request) bool {

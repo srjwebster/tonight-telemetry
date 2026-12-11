@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +225,81 @@ func TestDetailPageAndLocalOnlyRawStream(t *testing.T) {
 	}
 	if !raw.GameConnected || len(raw.Frame) == 0 {
 		t.Fatalf("did not receive live raw frame over /detail/ws: %+v", raw)
+	}
+}
+
+func TestTelemetryConfigEndpoints(t *testing.T) {
+	h := hub.New(&hub.MockSource{Interval: 40 * time.Millisecond}, hub.Options{
+		HelperVersion: "0.1.0-test",
+		Throttle:      10 * time.Millisecond,
+	})
+	s := New(h, "127.0.0.1:2942", "127.0.0.1:2943", nil)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	// Reject non-local origin
+	remoteReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/telemetry-config", nil)
+	remoteReq.Header.Set("Origin", "https://tonightintheverse.com")
+	remoteRes, err := http.DefaultClient.Do(remoteReq)
+	if err != nil {
+		t.Fatalf("remote /telemetry-config: %v", err)
+	}
+	_ = remoteRes.Body.Close()
+	if remoteRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote /telemetry-config, got %d", remoteRes.StatusCode)
+	}
+
+	// Set and unset user.cfg via POST /telemetry-config/cfg
+	dir := t.TempDir()
+	liveDir := filepath.Join(dir, "LIVE")
+	if err := os.MkdirAll(liveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(liveDir, "user.cfg")
+
+	setBody := strings.NewReader(`{"path":` + `"` + filepath.ToSlash(cfgPath) + `"` + `,"enabled":true}`)
+	setRes, err := http.Post(ts.URL+"/telemetry-config/cfg", "application/json", setBody)
+	if err != nil {
+		t.Fatalf("post /telemetry-config/cfg enable: %v", err)
+	}
+	defer setRes.Body.Close()
+	if setRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on enable, got %d", setRes.StatusCode)
+	}
+	var status struct {
+		Configs []struct {
+			ConfigPath string `json:"configPath"`
+			Exists     bool   `json:"exists"`
+			Enabled    bool   `json:"enabled"`
+		} `json:"configs"`
+	}
+	if err := json.NewDecoder(setRes.Body).Decode(&status); err != nil {
+		t.Fatalf("decode enable response: %v", err)
+	}
+	var foundEnabled bool
+	for _, c := range status.Configs {
+		if filepath.Clean(c.ConfigPath) == filepath.Clean(cfgPath) && c.Exists && c.Enabled {
+			foundEnabled = true
+		}
+	}
+	if !foundEnabled {
+		t.Fatalf("expected %s to be enabled in response: %+v", cfgPath, status.Configs)
+	}
+
+	unsetBody := strings.NewReader(`{"path":` + `"` + filepath.ToSlash(cfgPath) + `"` + `,"enabled":false}`)
+	unsetRes, err := http.Post(ts.URL+"/telemetry-config/cfg", "application/json", unsetBody)
+	if err != nil {
+		t.Fatalf("post /telemetry-config/cfg disable: %v", err)
+	}
+	defer unsetRes.Body.Close()
+	if unsetRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on disable, got %d", unsetRes.StatusCode)
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read user.cfg after unset: %v", err)
+	}
+	if strings.Contains(string(data), "server.game.telemetry.enabled") {
+		t.Fatalf("expected telemetry key removed after unset, got %q", string(data))
 	}
 }
