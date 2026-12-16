@@ -17,6 +17,8 @@ ShowInstDetails show
 ShowUninstDetails show
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "../internal/ui/icon.ico"
+!define MUI_UNICON "../internal/ui/icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE_NAME}"
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${APP_NAME} now"
 
@@ -35,6 +37,7 @@ Section "Telemetry Helper (required)" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "../dist/${EXE_NAME}"
+  File "../internal/ui/icon.ico"
   File "README.txt"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -43,17 +46,18 @@ Section "Telemetry Helper (required)" SecMain
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "Tonight in the Verse"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
 
   CreateDirectory "$SMPROGRAMS\Tonight in the Verse"
-  CreateShortCut "$SMPROGRAMS\Tonight in the Verse\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}"
-  CreateShortCut "$SMPROGRAMS\Tonight in the Verse\Uninstall Telemetry Helper.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortCut "$SMPROGRAMS\Tonight in the Verse\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}" "" "$INSTDIR\icon.ico" 0
+  CreateShortCut "$SMPROGRAMS\Tonight in the Verse\Uninstall Telemetry Helper.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\icon.ico" 0
 SectionEnd
 
 Section "Start with Windows" SecStartup
-  CreateShortCut "$SMSTARTUP\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}" "--minimized"
+  CreateShortCut "$SMSTARTUP\${APP_NAME}.lnk" "$INSTDIR\${EXE_NAME}" "--minimized" "$INSTDIR\icon.ico" 0
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -68,6 +72,7 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\Tonight in the Verse"
 
   Delete "$INSTDIR\${EXE_NAME}"
+  Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

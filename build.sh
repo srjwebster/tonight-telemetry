@@ -22,6 +22,7 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -w /src "$IMAGE" bash -c "
         proto/sc_telemetry.proto
     go mod tidy
     go test -race ./...
+    rsrc -ico internal/ui/icon.ico -o cmd/tonight-telemetry/rsrc_windows_amd64.syso
     GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w -H=windowsgui -X main.version=${VERSION}\" -o dist/tonight-telemetry.exe ./cmd/tonight-telemetry
     GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w -X main.version=${VERSION}\" -o dist/tonight-telemetry-linux-amd64 ./cmd/tonight-telemetry
     makensis -DAPP_VERSION=${VERSION} installer/tonight-telemetry.nsi
