@@ -30,18 +30,21 @@ var detailHTML string
 var fallbackSystemCSS string
 
 type Server struct {
-	hub           *hub.Hub
-	updater       *updater.Updater
-	gameAddress   string
-	listenAddr    string
-	designCSSURL  string
-	extraOrigins  []string
-	allowAll      bool
-	upgrader      websocket.Upgrader
-	localUpgrader websocket.Upgrader
-	cssMu         sync.Mutex
-	cssBody       string
-	cssAt         time.Time
+	hub            *hub.Hub
+	updater        *updater.Updater
+	gameAddress    string
+	listenAddr     string
+	designCSSURL   string
+	extraOrigins   []string
+	allowAll       bool
+	upgrader       websocket.Upgrader
+	localUpgrader  websocket.Upgrader
+	cssMu          sync.Mutex
+	cssBody        string
+	cssAt          time.Time
+	cfgMu          sync.RWMutex
+	flagPassphrase string
+	customCfgPath  string
 }
 
 func (s *Server) SetDesignCSSURL(u string) {
@@ -54,6 +57,39 @@ func (s *Server) SetDesignCSSURL(u string) {
 
 func (s *Server) SetUpdater(u *updater.Updater) {
 	s.updater = u
+}
+
+func (s *Server) SetFlagPassphrase(p string) {
+	s.cfgMu.Lock()
+	s.flagPassphrase = p
+	s.cfgMu.Unlock()
+}
+
+// CurrentPassphrase resolves the active Star Citizen telemetry passphrase without caching stale values.
+func (s *Server) CurrentPassphrase() string {
+	s.cfgMu.RLock()
+	flagPass := s.flagPassphrase
+	customPath := s.customCfgPath
+	s.cfgMu.RUnlock()
+	return scconfig.ResolvePassphrase(flagPass, customPath).Passphrase
+}
+
+func (s *Server) passphraseStatus(customPath string) map[string]any {
+	s.cfgMu.RLock()
+	flagPass := s.flagPassphrase
+	if strings.TrimSpace(customPath) == "" {
+		customPath = s.customCfgPath
+	}
+	s.cfgMu.RUnlock()
+	res := scconfig.ResolvePassphrase(flagPass, customPath)
+	return map[string]any{
+		"configured": res.Configured,
+		"source":     res.Source,
+		"channel":    res.Channel,
+		"file":       res.File,
+		"masked":     scconfig.MaskPassphrase(res.Passphrase),
+		"err":        res.Err,
+	}
 }
 
 func New(h *hub.Hub, gameAddress, listenAddr string, extraOrigins []string) *Server {
@@ -134,6 +170,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/telemetry-config", s.handleTelemetryConfig)
 	mux.HandleFunc("/telemetry-config/env", s.handleTelemetryConfigEnv)
 	mux.HandleFunc("/telemetry-config/cfg", s.handleTelemetryConfigCfg)
+	mux.HandleFunc("/telemetry-config/passphrase", s.handleTelemetryConfigPassphrase)
 	return mux
 }
 
@@ -220,9 +257,27 @@ func (s *Server) handleTelemetryConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	custom := strings.TrimSpace(r.URL.Query().Get("path"))
+	if custom != "" {
+		s.cfgMu.Lock()
+		s.customCfgPath = custom
+		s.cfgMu.Unlock()
+	} else {
+		s.cfgMu.RLock()
+		custom = s.customCfgPath
+		s.cfgMu.RUnlock()
+	}
+	st := scconfig.Inspect(custom)
+	payload := struct {
+		scconfig.Status
+		Passphrase map[string]any `json:"passphrase"`
+	}{
+		Status:     st,
+		Passphrase: s.passphraseStatus(custom),
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(scconfig.Inspect(r.URL.Query().Get("path")))
+	_ = json.NewEncoder(w).Encode(payload)
 }
 
 func (s *Server) handleTelemetryConfigEnv(w http.ResponseWriter, r *http.Request) {
@@ -274,9 +329,63 @@ func (s *Server) handleTelemetryConfigCfg(w http.ResponseWriter, r *http.Request
 	if custom == "" {
 		custom = target
 	}
+	s.cfgMu.Lock()
+	s.customCfgPath = custom
+	s.cfgMu.Unlock()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(scconfig.Inspect(custom))
+}
+
+func (s *Server) handleTelemetryConfigPassphrase(w http.ResponseWriter, r *http.Request) {
+	if !isLocalOrigin(r.Header.Get("Origin")) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		custom := strings.TrimSpace(r.URL.Query().Get("path"))
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(s.passphraseStatus(custom))
+	case http.MethodPost:
+		var body struct {
+			Passphrase string `json:"passphrase"`
+			Clear      bool   `json:"clear"`
+			Retry      bool   `json:"retry"`
+			CustomPath string `json:"customPath"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if custom := strings.TrimSpace(body.CustomPath); custom != "" {
+			s.cfgMu.Lock()
+			s.customCfgPath = custom
+			s.cfgMu.Unlock()
+		}
+		if body.Clear {
+			if err := scconfig.SaveManualPassphrase(""); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		} else if !body.Retry {
+			if _, err := scconfig.ValidatePassphrase(body.Passphrase); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if err := scconfig.SaveManualPassphrase(body.Passphrase); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		s.hub.NotifyReconnect()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(s.passphraseStatus(body.CustomPath))
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func (s *Server) writeCORS(w http.ResponseWriter, r *http.Request) bool {

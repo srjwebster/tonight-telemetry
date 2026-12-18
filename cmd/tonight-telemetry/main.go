@@ -26,6 +26,7 @@ var version = "0.1.0"
 func main() {
 	gameAddr := flag.String("game", "127.0.0.1:2942", "Star Citizen local gRPC telemetry address")
 	listenAddr := flag.String("listen", "127.0.0.1:2943", "Local HTTP/WebSocket address for the web app")
+	passphraseFlag := flag.String("passphrase", "", "Star Citizen telemetry passphrase (defaults to SC_TELEMETRY_PASSPHRASE, saved override, or game profile)")
 	allowOrigin := flag.String("allow-origin", "", "Comma-separated extra browser origins to allow (or * for any)")
 	siteURL := flag.String("site", server.DefaultSiteURL, "Tonight in the Verse URL opened by the applet")
 	mockMode := flag.Bool("mock", false, "Emit simulated Star Citizen telemetry instead of dialing the game")
@@ -44,7 +45,23 @@ func main() {
 	updater.CleanupOld("")
 	logger := log.New(os.Stdout, "[telemetry] ", log.LstdFlags)
 
-	var source hub.StreamSource = &hub.GRPCSource{Address: *gameAddr}
+	passFlagOrEnv := strings.TrimSpace(*passphraseFlag)
+	if passFlagOrEnv == "" {
+		passFlagOrEnv = strings.TrimSpace(os.Getenv("SC_TELEMETRY_PASSPHRASE"))
+	}
+
+	var currentPass func() string
+	grpcSrc := &hub.GRPCSource{
+		Address: *gameAddr,
+		PassphraseFunc: func() string {
+			if currentPass != nil {
+				return currentPass()
+			}
+			return ""
+		},
+	}
+
+	var source hub.StreamSource = grpcSrc
 	if *mockMode {
 		source = &hub.MockSource{Interval: 2 * time.Second}
 	}
@@ -61,6 +78,8 @@ func main() {
 		extras = strings.Split(*allowOrigin, ",")
 	}
 	srv := server.New(h, *gameAddr, *listenAddr, extras)
+	srv.SetFlagPassphrase(passFlagOrEnv)
+	currentPass = srv.CurrentPassphrase
 	httpServer := &http.Server{
 		Addr:              *listenAddr,
 		Handler:           srv.Handler(),
@@ -140,7 +159,7 @@ func main() {
 	}
 	fmt.Printf("  WebSocket: ws://%s/ws\n", *listenAddr)
 	fmt.Printf("  Status:    http://%s/\n", *listenAddr)
-	fmt.Printf("  Tip:       In Star Citizen 5.0+, put server.game.telemetry.enabled=1 in user.cfg.\n")
+	fmt.Printf("  Tip:       In Star Citizen 5.0+, turn on Game Telemetry in Options > Comms, FOIP, VR & Head Tracking.\n")
 	fmt.Printf("             Leave this window open while you play (Ctrl+C to stop).\n\n")
 
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

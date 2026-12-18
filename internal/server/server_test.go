@@ -303,3 +303,66 @@ func TestTelemetryConfigEndpoints(t *testing.T) {
 		t.Fatalf("expected telemetry key removed after unset, got %q", string(data))
 	}
 }
+
+func TestPassphraseConfigEndpoints(t *testing.T) {
+	h := hub.New(&hub.MockSource{Interval: 40 * time.Millisecond}, hub.Options{
+		HelperVersion: "0.1.0-test",
+		Throttle:      10 * time.Millisecond,
+	})
+	s := New(h, "127.0.0.1:2942", "127.0.0.1:2943", nil)
+	s.SetFlagPassphrase("alpha-bravo-charlie")
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	// Reject non-local origin
+	remoteReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/telemetry-config/passphrase", nil)
+	remoteReq.Header.Set("Origin", "https://tonightintheverse.com")
+	remoteRes, err := http.DefaultClient.Do(remoteReq)
+	if err != nil {
+		t.Fatalf("remote passphrase GET: %v", err)
+	}
+	_ = remoteRes.Body.Close()
+	if remoteRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for remote passphrase GET, got %d", remoteRes.StatusCode)
+	}
+
+	// Local GET returns status without leaking secret
+	res, err := http.Get(ts.URL + "/telemetry-config/passphrase")
+	if err != nil {
+		t.Fatalf("local passphrase GET: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", res.StatusCode)
+	}
+	var payload map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode passphrase GET: %v", err)
+	}
+	if payload["configured"] != true || payload["source"] != "flag" {
+		t.Fatalf("unexpected passphrase payload: %+v", payload)
+	}
+	if raw, _ := json.Marshal(payload); strings.Contains(string(raw), "alpha-bravo-charlie") {
+		t.Fatalf("passphrase leaked in HTTP JSON: %s", raw)
+	}
+
+	// Invalid non-ASCII passphrase returns 400
+	badRes, err := http.Post(ts.URL+"/telemetry-config/passphrase", "application/json", strings.NewReader(`{"passphrase":"bad-é"}`))
+	if err != nil {
+		t.Fatalf("post invalid passphrase: %v", err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid passphrase, got %d", badRes.StatusCode)
+	}
+
+	// Retry wakes cleanly
+	retryRes, err := http.Post(ts.URL+"/telemetry-config/passphrase", "application/json", strings.NewReader(`{"retry":true}`))
+	if err != nil {
+		t.Fatalf("post retry: %v", err)
+	}
+	_ = retryRes.Body.Close()
+	if retryRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on retry, got %d", retryRes.StatusCode)
+	}
+}

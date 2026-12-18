@@ -13,13 +13,22 @@ import (
 	telemetryv1 "github.com/srjwebster/tonight-telemetry/gen"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type fakeTelemetryServer struct {
 	telemetryv1.UnimplementedGameTelemetryServiceServer
-	handler func(telemetryv1.GameTelemetryService_TelemetryStreamServer) error
+	handler     func(telemetryv1.GameTelemetryService_TelemetryStreamServer) error
+	listHandler func(context.Context) (*telemetryv1.ListTriggerableActionsResponse, error)
+}
+
+func (f *fakeTelemetryServer) ListTriggerableActions(ctx context.Context, _ *telemetryv1.ListTriggerableActionsRequest) (*telemetryv1.ListTriggerableActionsResponse, error) {
+	if f.listHandler != nil {
+		return f.listHandler(ctx)
+	}
+	return f.UnimplementedGameTelemetryServiceServer.ListTriggerableActions(ctx, &telemetryv1.ListTriggerableActionsRequest{})
 }
 
 func (f *fakeTelemetryServer) TelemetryStream(_ *telemetryv1.TelemetryStreamRequest, stream telemetryv1.GameTelemetryService_TelemetryStreamServer) error {
@@ -348,4 +357,167 @@ func TestHubDecodesVitalsEnvironmentShipSystemsAndWeapons(t *testing.T) {
 	if s.Weapons.TotalCount != 2 || s.Weapons.ArmedCount != 1 || s.Weapons.Decoys == nil || *s.Weapons.Decoys != 48 {
 		t.Fatalf("unexpected weapons: %+v", s.Weapons)
 	}
+}
+
+func TestHubContractLatchAndDebugInfo(t *testing.T) {
+	shardID := "shard-01"
+	shardName := "us-east-1a-01"
+	addr, stop := startFakeGRPC(t, func(stream telemetryv1.GameTelemetryService_TelemetryStreamServer) error {
+		inGame := telemetryv1.GameState_GAME_STATE_IN_GAME
+		// Frame 1: contract revision 1 with full details + debug info.
+		_ = stream.Send(&telemetryv1.TelemetryStreamResponse{
+			Game: &telemetryv1.GameFrame{
+				State:    inGame,
+				GameMode: "SC_Default",
+				Debug: &telemetryv1.GameDebugInfo{
+					Fps:                72.5,
+					FrameTimeMs:        13.8,
+					UniverseTimeUnixMs: 1734500000000,
+					ShardId:            &shardID,
+					ShardName:          &shardName,
+					Network:            &telemetryv1.NetworkStats{PingMs: 24, PacketLossPercent: 0.5},
+					Server:             &telemetryv1.ServerPerformance{Fps: 27.5, HitchCount: 2},
+				},
+			},
+			Actor: &telemetryv1.ActorFrame{
+				State: &telemetryv1.ActorState{
+					UecBalance: 1000,
+					TrackedContract: &telemetryv1.ActorContract{
+						Revision: 1,
+						Details: &telemetryv1.ContractDetails{
+							ContractId:          "c-latch",
+							Title:               "Haul Cargo",
+							GiverName:           "Covalex",
+							ObjectivesCompleted: 0,
+							ObjectivesTotal:     2,
+						},
+					},
+				},
+			},
+		})
+		time.Sleep(35 * time.Millisecond)
+
+		// Frame 2: same revision 1 with omitted details — must keep latched details.
+		_ = stream.Send(&telemetryv1.TelemetryStreamResponse{
+			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "SC_Default"},
+			Actor: &telemetryv1.ActorFrame{
+				State: &telemetryv1.ActorState{
+					UecBalance:      1000,
+					TrackedContract: &telemetryv1.ActorContract{Revision: 1},
+				},
+			},
+		})
+		time.Sleep(35 * time.Millisecond)
+
+		// Frame 3: untracked contract clears latch.
+		_ = stream.Send(&telemetryv1.TelemetryStreamResponse{
+			Game:  &telemetryv1.GameFrame{State: inGame, GameMode: "SC_Default"},
+			Actor: &telemetryv1.ActorFrame{State: &telemetryv1.ActorState{UecBalance: 2500}},
+		})
+		<-stream.Context().Done()
+		return nil
+	})
+	defer stop()
+
+	h := New(&GRPCSource{Address: addr}, Options{
+		StaleAfter:   time.Second,
+		SilenceAfter: time.Second,
+		Throttle:     10 * time.Millisecond,
+		RetryBackoff: []time.Duration{20 * time.Millisecond},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+
+	waitFor(t, 2*time.Second, func() bool {
+		s := h.Snapshot()
+		return s.GameConnected && s.UecBalance != nil && *s.UecBalance == 1000 && s.TrackedContract != nil && s.Debug != nil
+	})
+	s := h.Snapshot()
+	if s.Debug.ShardName == nil || *s.Debug.ShardName != "us-east-1a-01" || s.Debug.ServerFPS == nil || *s.Debug.ServerFPS != 27.5 || s.Debug.PingMs == nil || *s.Debug.PingMs != 24 {
+		t.Fatalf("unexpected debug info: %+v", s.Debug)
+	}
+
+	// After Frame 3 arrives (uecBalance == 2500), contract clears cleanly; before that it remained latched.
+	waitFor(t, 2*time.Second, func() bool {
+		s := h.Snapshot()
+		return s.UecBalance != nil && *s.UecBalance == 2500 && s.TrackedContract == nil
+	})
+}
+
+func TestHubBearerAuthAndUnauthenticatedPause(t *testing.T) {
+	var mu sync.Mutex
+	passphrase := "wrong-words"
+	var probeCalls int
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv := grpc.NewServer()
+	telemetryv1.RegisterGameTelemetryServiceServer(srv, &fakeTelemetryServer{
+		listHandler: func(ctx context.Context) (*telemetryv1.ListTriggerableActionsResponse, error) {
+			mu.Lock()
+			probeCalls++
+			mu.Unlock()
+			md, _ := metadata.FromIncomingContext(ctx)
+			vals := md.Get("authorization")
+			if len(vals) == 0 || vals[0] != "Bearer pilot-vanguard-missile" {
+				return nil, status.Error(codes.Unauthenticated, "bad passphrase")
+			}
+			return &telemetryv1.ListTriggerableActionsResponse{}, nil
+		},
+		handler: func(stream telemetryv1.GameTelemetryService_TelemetryStreamServer) error {
+			md, _ := metadata.FromIncomingContext(stream.Context())
+			vals := md.Get("authorization")
+			if len(vals) == 0 || vals[0] != "Bearer pilot-vanguard-missile" {
+				return status.Error(codes.Unauthenticated, "bad passphrase")
+			}
+			_ = stream.Send(&telemetryv1.TelemetryStreamResponse{
+				Game: &telemetryv1.GameFrame{State: telemetryv1.GameState_GAME_STATE_IN_GAME, GameMode: "SC_Default"},
+			})
+			<-stream.Context().Done()
+			return nil
+		},
+	})
+	go func() { _ = srv.Serve(lis) }()
+	defer func() { srv.Stop(); _ = lis.Close() }()
+
+	h := New(&GRPCSource{
+		Address: lis.Addr().String(),
+		PassphraseFunc: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return passphrase
+		},
+	}, Options{
+		StaleAfter:   time.Second,
+		SilenceAfter: time.Second,
+		Throttle:     10 * time.Millisecond,
+		RetryBackoff: []time.Duration{20 * time.Millisecond},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go h.Run(ctx)
+
+	waitFor(t, 2*time.Second, func() bool {
+		return h.Snapshot().AuthError != nil
+	})
+	time.Sleep(150 * time.Millisecond)
+	mu.Lock()
+	callsWhilePaused := probeCalls
+	mu.Unlock()
+	if callsWhilePaused != 1 {
+		t.Fatalf("expected hub to stop hammering after UNAUTHENTICATED, got %d calls", callsWhilePaused)
+	}
+
+	mu.Lock()
+	passphrase = "pilot-vanguard-missile"
+	mu.Unlock()
+	h.NotifyReconnect()
+
+	waitFor(t, 3*time.Second, func() bool {
+		s := h.Snapshot()
+		return s.GameConnected && s.AuthError == nil
+	})
 }

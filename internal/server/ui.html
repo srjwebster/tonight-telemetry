@@ -51,13 +51,19 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
       <dt>Wallet</dt><dd class="tv-num" id="fUec">—</dd>
       <dt>Record</dt><dd id="fCs">—</dd>
       <dt>Contract</dt><dd id="fContract">—</dd>
+      <dt id="fShardLabel" hidden>Shard</dt><dd id="fShard" hidden>—</dd>
     </dl>
 
     <div class="tv-tip" id="waitingTip">
       <span class="tv-label">How to enable</span>
       <p class="tv-small tv-muted">
-        In Star Citizen 5.0+, add <code>server.game.telemetry.enabled=1</code> to <code>user.cfg</code>. In 4.10.x, set <code>GRPC_CLIENT_SERVER_ENABLED=true</code>.
+        In Star Citizen 5.0+, turn on <strong>Game Telemetry</strong> under <strong>Options → Comms, FOIP, VR &amp; Head Tracking</strong>. The helper reads your passphrase from your game profile automatically.
       </p>
+    </div>
+
+    <div class="tv-tip" id="authWarnBox" hidden>
+      <span class="tv-label">Passphrase needed</span>
+      <p class="tv-small" id="authWarnText"></p>
     </div>
 
     <p class="tv-small tv-muted" id="schemaWarn" hidden></p>
@@ -68,8 +74,33 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
     </div>
   </section>
 
-  <details class="tv-disclosure" id="setupDetails" open>
-    <summary>Telemetry setup (4.10.3 &amp; 5.0.0)</summary>
+  <details class="tv-disclosure" id="passphraseDetails" open>
+    <summary>Telemetry passphrase (5.0+)</summary>
+    <div class="setup-box">
+      <div class="setup-row">
+        <div class="setup-info">
+          <div class="setup-head">
+            <strong>Game Telemetry Passphrase</strong>
+            <span class="tv-tag tv-tag--caution" id="passBadge">Checking...</span>
+          </div>
+          <span class="tv-small tv-muted" id="passMeta">Reads automatically from your Star Citizen profile, or paste a manual passphrase below.</span>
+        </div>
+        <div class="tv-actions">
+          <button class="tv-button" id="passRetryBtn" type="button">Reload</button>
+          <button class="tv-button" id="passClearBtn" type="button" hidden>Use profile</button>
+        </div>
+      </div>
+
+      <div class="setup-custom">
+        <input id="passInput" type="password" placeholder="Optional manual passphrase (word-word-word)" autocomplete="off">
+        <button class="tv-button" id="passSaveBtn" type="button">Save</button>
+      </div>
+      <p class="tv-small tv-muted" id="passNote" hidden></p>
+    </div>
+  </details>
+
+  <details class="tv-disclosure" id="setupDetails">
+    <summary>Advanced &amp; legacy setup (user.cfg &amp; 4.10.3)</summary>
     <div class="setup-box">
       <div class="setup-row">
         <div class="setup-info">
@@ -140,6 +171,17 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   var fUec = document.getElementById('fUec');
   var fCs = document.getElementById('fCs');
   var fContract = document.getElementById('fContract');
+  var fShardLabel = document.getElementById('fShardLabel');
+  var fShard = document.getElementById('fShard');
+  var authWarnBox = document.getElementById('authWarnBox');
+  var authWarnText = document.getElementById('authWarnText');
+  var passBadge = document.getElementById('passBadge');
+  var passMeta = document.getElementById('passMeta');
+  var passInput = document.getElementById('passInput');
+  var passSaveBtn = document.getElementById('passSaveBtn');
+  var passClearBtn = document.getElementById('passClearBtn');
+  var passRetryBtn = document.getElementById('passRetryBtn');
+  var passNote = document.getElementById('passNote');
   var updateStatus = document.getElementById('updateStatus');
   var autoUpdateBox = document.getElementById('autoUpdateBox');
   var checkUpdateBtn = document.getElementById('checkUpdateBtn');
@@ -224,11 +266,31 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
       } else {
         fContract.textContent = 'None tracked';
       }
+
+      if (s.debug && (s.debug.shardName || s.debug.serverFps != null)) {
+        var dbg = [];
+        if (s.debug.shardName) dbg.push(s.debug.shardName);
+        if (s.debug.serverFps != null) dbg.push(Math.round(s.debug.serverFps) + ' SFPS');
+        if (s.debug.pingMs != null) dbg.push(Math.round(s.debug.pingMs) + ' ms');
+        fShardLabel.hidden = false;
+        fShard.hidden = false;
+        fShard.textContent = dbg.join(' · ');
+      } else {
+        fShardLabel.hidden = true;
+        fShard.hidden = true;
+      }
     } else {
-      statusTag.textContent = 'Waiting for game';
-      statusTag.className = 'tv-tag tv-tag--caution';
+      statusTag.textContent = s.authError ? 'Passphrase needed' : 'Waiting for game';
+      statusTag.className = s.authError ? 'tv-tag tv-tag--danger' : 'tv-tag tv-tag--caution';
       facts.hidden = true;
-      waitingTip.hidden = false;
+      waitingTip.hidden = !!s.authError;
+    }
+
+    if (s.authError) {
+      authWarnBox.hidden = false;
+      authWarnText.textContent = s.authError;
+    } else {
+      authWarnBox.hidden = true;
     }
 
     if (s.schemaWarning) {
@@ -299,8 +361,35 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
     setupNote.textContent = msg;
   }
 
+  function showPassNote(msg) {
+    if (!msg) { passNote.hidden = true; passNote.textContent = ''; return; }
+    passNote.hidden = false;
+    passNote.textContent = msg;
+  }
+
+  function renderPassphrase(p) {
+    if (!p) return;
+    if (p.configured) {
+      passBadge.textContent = p.source === 'manual' ? 'Manual override' : p.source === 'flag' ? 'CLI / env' : 'Auto (' + (p.channel || 'profile') + ')';
+      passBadge.className = 'tv-tag tv-tag--ok';
+      passMeta.textContent = p.file
+        ? 'Loaded from ' + p.file
+        : p.source === 'manual'
+          ? 'Using locally saved passphrase override.'
+          : 'Using passphrase from CLI flag or environment.';
+    } else {
+      passBadge.textContent = 'Not found';
+      passBadge.className = 'tv-tag tv-tag--caution';
+      passMeta.textContent = p.err
+        ? 'Profile passphrase error: ' + p.err
+        : 'No passphrase found in Star Citizen profiles yet. Turn on Game Telemetry in Options → Comms, FOIP, VR & Head Tracking, or paste it below.';
+    }
+    passClearBtn.hidden = p.source !== 'manual';
+  }
+
   function renderTelemetryConfig(data) {
     if (!data) return;
+    if (data.passphrase) renderPassphrase(data.passphrase);
     var env = data.env || {};
     if (env.enabled) {
       envBadge.textContent = 'Enabled';
@@ -440,6 +529,37 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   envUnsetBtn.addEventListener('click', function () { updateEnv(false); });
   checkCfgBtn.addEventListener('click', function () { showSetupNote(''); loadTelemetryConfig(); });
   refreshCfgBtn.addEventListener('click', function () { showSetupNote(''); loadTelemetryConfig(); });
+
+  function postPassphrase(payload, okMsg) {
+    showPassNote('');
+    payload.customPath = customCfgInput.value.trim();
+    fetch('/telemetry-config/passphrase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || 'Failed to update passphrase'); });
+      return r.json();
+    }).then(function (p) {
+      renderPassphrase(p);
+      if (okMsg) showPassNote(okMsg);
+    }).catch(function (err) {
+      showPassNote(err.message);
+    });
+  }
+
+  passSaveBtn.addEventListener('click', function () {
+    var val = passInput.value.trim();
+    if (!val) { showPassNote('Paste the passphrase from Options → Comms, FOIP, VR & Head Tracking.'); return; }
+    postPassphrase({ passphrase: val }, 'Saved passphrase locally and reconnecting.');
+    passInput.value = '';
+  });
+  passClearBtn.addEventListener('click', function () {
+    postPassphrase({ clear: true }, 'Cleared manual passphrase; reading from Star Citizen profile.');
+  });
+  passRetryBtn.addEventListener('click', function () {
+    postPassphrase({ retry: true }, 'Reloaded passphrase and reconnecting.');
+  });
 
   loadTelemetryConfig();
   connect();

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -20,7 +21,15 @@ type StreamSource interface {
 }
 
 type GRPCSource struct {
-	Address string
+	Address        string
+	PassphraseFunc func() string
+}
+
+func (g *GRPCSource) currentPassphrase() string {
+	if g.PassphraseFunc == nil {
+		return ""
+	}
+	return strings.TrimSpace(g.PassphraseFunc())
 }
 
 func (g *GRPCSource) Stream(ctx context.Context, onFrame func(*telemetryv1.TelemetryStreamResponse)) error {
@@ -30,8 +39,23 @@ func (g *GRPCSource) Stream(ctx context.Context, onFrame func(*telemetryv1.Telem
 	}
 	defer conn.Close()
 
+	callCtx := ctx
+	if pass := g.currentPassphrase(); pass != "" {
+		callCtx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+pass))
+	}
+
 	client := telemetryv1.NewGameTelemetryServiceClient(conn)
-	stream, err := client.TelemetryStream(ctx, &telemetryv1.TelemetryStreamRequest{})
+
+	// Probe allowlist first so auth errors or main-menu connections surface immediately.
+	// Ignore Unimplemented for older 4.10 servers or minimal test fakes.
+	probeCtx, cancelProbe := context.WithTimeout(callCtx, 5*time.Second)
+	_, probeErr := client.ListTriggerableActions(probeCtx, &telemetryv1.ListTriggerableActionsRequest{})
+	cancelProbe()
+	if probeErr != nil && status.Code(probeErr) != codes.Unimplemented {
+		return probeErr
+	}
+
+	stream, err := client.TelemetryStream(callCtx, &telemetryv1.TelemetryStreamRequest{})
 	if err != nil {
 		return err
 	}
@@ -83,10 +107,19 @@ func mockFrame(step int) *telemetryv1.TelemetryStreamResponse {
 	eta := float32(42)
 	dist := 12_400_000.0
 
+	shardName := "us-east-1a-01"
+	debug := &telemetryv1.GameDebugInfo{
+		Fps:         60,
+		FrameTimeMs: 16.6,
+		ShardName:   &shardName,
+		Server:      &telemetryv1.ServerPerformance{Fps: 24.5},
+		Network:     &telemetryv1.NetworkStats{PingMs: 28},
+	}
+
 	switch phase {
 	case 0:
 		return &telemetryv1.TelemetryStreamResponse{
-			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "PU"},
+			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "SC_Default", Debug: debug},
 			Actor: &telemetryv1.ActorFrame{
 				State: &telemetryv1.ActorState{
 					Locomotion:   telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED,
@@ -127,7 +160,7 @@ func mockFrame(step int) *telemetryv1.TelemetryStreamResponse {
 		}
 	case 1:
 		return &telemetryv1.TelemetryStreamResponse{
-			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "PU"},
+			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "SC_Default", Debug: debug},
 			Actor: &telemetryv1.ActorFrame{
 				State: &telemetryv1.ActorState{
 					Locomotion:   telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED,
@@ -143,15 +176,7 @@ func mockFrame(step int) *telemetryv1.TelemetryStreamResponse {
 						ArmisticeZone: false,
 					},
 					TrackedContract: &telemetryv1.ActorContract{
-						Revision: 2,
-						Details: &telemetryv1.ContractDetails{
-							ContractId:          "mock-c-1",
-							Title:               "Clearing the Air",
-							GiverName:           "Hurston Security",
-							CurrentObjective:    &telemetryv1.ContractObjective{Text: "Contract complete"},
-							ObjectivesCompleted: 2,
-							ObjectivesTotal:     2,
-						},
+						Revision: 1,
 					},
 				},
 			},
@@ -172,7 +197,7 @@ func mockFrame(step int) *telemetryv1.TelemetryStreamResponse {
 		}
 	case 2:
 		return &telemetryv1.TelemetryStreamResponse{
-			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "PU"},
+			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "SC_Default", Debug: debug},
 			Actor: &telemetryv1.ActorFrame{
 				State: &telemetryv1.ActorState{
 					Locomotion:   telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED,
@@ -201,7 +226,7 @@ func mockFrame(step int) *telemetryv1.TelemetryStreamResponse {
 		}
 	default:
 		return &telemetryv1.TelemetryStreamResponse{
-			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "PU"},
+			Game: &telemetryv1.GameFrame{State: inGame, GameMode: "SC_Default", Debug: debug},
 			Actor: &telemetryv1.ActorFrame{
 				State: &telemetryv1.ActorState{
 					Locomotion: telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_ON_FOOT,
@@ -242,18 +267,21 @@ type Hub struct {
 	now          func() time.Time
 	log          func(string)
 
-	mu            sync.RWMutex
-	connected     bool
-	schemaWarning *string
-	actor         *telemetryv1.ActorFrame
-	actorAt       time.Time
-	vehicle       *telemetryv1.VehicleFrame
-	vehicleAt     time.Time
-	weapons       *telemetryv1.WeaponsFrame
-	weaponsAt     time.Time
-	game          *telemetryv1.GameFrame
-	gameAt        time.Time
-	lastFrameAt   time.Time
+	mu              sync.RWMutex
+	connected       bool
+	schemaWarning   *string
+	authError       *string
+	actor           *telemetryv1.ActorFrame
+	actorAt         time.Time
+	contractRev     uint32
+	contractDetails *telemetryv1.ContractDetails
+	vehicle         *telemetryv1.VehicleFrame
+	vehicleAt       time.Time
+	weapons         *telemetryv1.WeaponsFrame
+	weaponsAt       time.Time
+	game            *telemetryv1.GameFrame
+	gameAt          time.Time
+	lastFrameAt     time.Time
 
 	snapshot      Snapshot
 	lastSentKey   string
@@ -265,6 +293,7 @@ type Hub struct {
 	lastRawSentAt time.Time
 	rawSubs       map[chan RawSnapshot]struct{}
 	subsMu        sync.Mutex
+	reconnectCh   chan struct{}
 }
 
 func New(source StreamSource, opts Options) *Hub {
@@ -300,6 +329,7 @@ func New(source StreamSource, opts Options) *Hub {
 		log:          opts.OnLog,
 		subs:         make(map[chan Snapshot]struct{}),
 		rawSubs:      make(map[chan RawSnapshot]struct{}),
+		reconnectCh:  make(chan struct{}, 1),
 	}
 	h.snapshot = h.buildLocked(h.now())
 	h.lastSentKey = h.snapshot.semanticKey()
@@ -354,6 +384,14 @@ func (h *Hub) Subscribe() (<-chan Snapshot, func()) {
 	}
 }
 
+// NotifyReconnect wakes a waiting or paused dial loop so it retries immediately.
+func (h *Hub) NotifyReconnect() {
+	select {
+	case h.reconnectCh <- struct{}{}:
+	default:
+	}
+}
+
 func (h *Hub) Run(ctx context.Context) {
 	tick := time.NewTicker(minDuration(h.throttle, 500*time.Millisecond))
 	defer tick.Stop()
@@ -381,6 +419,11 @@ func (h *Hub) Run(ctx context.Context) {
 		h.lastFrameAt = h.now()
 		h.mu.Unlock()
 
+		var attemptedPass string
+		if g, ok := h.source.(*GRPCSource); ok {
+			attemptedPass = g.currentPassphrase()
+		}
+
 		err := h.source.Stream(attemptCtx, func(frame *telemetryv1.TelemetryStreamResponse) {
 			attempt = 0
 			h.onFrame(frame)
@@ -393,12 +436,54 @@ func (h *Hub) Run(ctx context.Context) {
 
 		h.onDisconnect(err)
 
+		if err != nil && status.Code(err) == codes.Unauthenticated {
+			if !h.waitForPassphraseChange(ctx, attemptedPass) {
+				return
+			}
+			attempt = 0
+			continue
+		}
+
 		delay := h.retryBackoff[min(attempt, len(h.retryBackoff)-1)]
+		if err != nil && status.Code(err) == codes.ResourceExhausted && delay < time.Second {
+			delay = time.Second
+		}
 		attempt++
 		select {
 		case <-ctx.Done():
 			return
+		case <-h.reconnectCh:
+			attempt = 0
 		case <-time.After(delay):
+		}
+	}
+}
+
+func (h *Hub) waitForPassphraseChange(ctx context.Context, rejected string) bool {
+	// Respect the game's 1s auth throttle window before re-dialing.
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(time.Second):
+	}
+
+	g, hasGRPC := h.source.(*GRPCSource)
+	if hasGRPC && g.currentPassphrase() != rejected {
+		return true
+	}
+
+	poll := time.NewTicker(2 * time.Second)
+	defer poll.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-h.reconnectCh:
+			return true
+		case <-poll.C:
+			if hasGRPC && g.currentPassphrase() != rejected {
+				return true
+			}
 		}
 	}
 }
@@ -416,7 +501,8 @@ func (h *Hub) watchSilence(ctx context.Context, cancel context.CancelFunc) {
 			return
 		case <-t.C:
 			h.mu.RLock()
-			silent := h.now().Sub(h.lastFrameAt) >= h.silenceAfter
+			atFrontEnd := h.game != nil && h.game.State == telemetryv1.GameState_GAME_STATE_FRONT_END
+			silent := !atFrontEnd && h.now().Sub(h.lastFrameAt) >= h.silenceAfter
 			h.mu.RUnlock()
 			if silent {
 				cancel()
@@ -434,14 +520,29 @@ func (h *Hub) onFrame(frame *telemetryv1.TelemetryStreamResponse) {
 	}
 	h.connected = true
 	h.schemaWarning = nil
+	h.authError = nil
 	h.lastFrameAt = now
 
 	if frame.Actor != nil {
 		h.actor = frame.Actor
 		h.actorAt = now
-		if frame.Actor.State != nil && frame.Actor.State.Locomotion != telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED && frame.Vehicle == nil {
-			h.vehicle = nil
-			h.weapons = nil
+		if frame.Actor.State != nil {
+			tc := frame.Actor.State.TrackedContract
+			switch {
+			case tc == nil || tc.Revision == 0:
+				h.contractRev = 0
+				h.contractDetails = nil
+			case tc.Details != nil:
+				h.contractRev = tc.Revision
+				h.contractDetails = tc.Details
+			default:
+				// Details are sent once per revision; keep latched details until a new revision replaces or clears them.
+				h.contractRev = tc.Revision
+			}
+			if frame.Actor.State.Locomotion != telemetryv1.ActorLocomotionState_ACTOR_LOCOMOTION_STATE_SEATED && frame.Vehicle == nil {
+				h.vehicle = nil
+				h.weapons = nil
+			}
 		}
 	}
 	if frame.Vehicle != nil {
@@ -493,16 +594,27 @@ func (h *Hub) onDisconnect(err error) {
 	wasConnected := h.connected
 	h.connected = false
 	h.actor = nil
+	h.contractRev = 0
+	h.contractDetails = nil
 	h.vehicle = nil
 	h.weapons = nil
 	h.game = nil
 
 	if err != nil && !errors.Is(err, context.Canceled) {
 		code := status.Code(err)
-		if code == codes.Unimplemented || code == codes.InvalidArgument || code == codes.Internal {
-			msg := "Telemetry format differs from this helper version (" + code.String() + ")."
-			h.schemaWarning = &msg
+		if code == codes.Unauthenticated {
+			msg := "Wrong or missing telemetry passphrase. Copy it from Options > Comms, FOIP, VR & Head Tracking, or let the helper read your profile."
+			h.authError = &msg
+			h.schemaWarning = nil
+		} else {
+			h.authError = nil
+			if code == codes.Unimplemented || code == codes.InvalidArgument || code == codes.Internal {
+				msg := "Telemetry format differs from this helper version (" + code.String() + ")."
+				h.schemaWarning = &msg
+			}
 		}
+	} else {
+		h.authError = nil
 	}
 	if wasConnected {
 		h.log("Star Citizen telemetry stream disconnected; waiting for game")
@@ -540,6 +652,8 @@ func (h *Hub) tick() {
 	h.mu.Lock()
 	if h.actor != nil && now.Sub(h.actorAt) >= h.staleAfter {
 		h.actor = nil
+		h.contractRev = 0
+		h.contractDetails = nil
 	}
 	if h.vehicle != nil && now.Sub(h.vehicleAt) >= h.staleAfter {
 		h.vehicle = nil
@@ -603,6 +717,7 @@ func (h *Hub) buildLocked(now time.Time) Snapshot {
 		HelperVersion: h.version,
 		GameConnected: h.connected,
 		SchemaWarning: h.schemaWarning,
+		AuthError:     h.authError,
 		UpdatedAt:     now.UnixMilli(),
 	}
 	if !h.connected {
@@ -616,6 +731,9 @@ func (h *Hub) buildLocked(now time.Time) Snapshot {
 		snap.GameMode = cleanText(h.game.GameMode)
 		menu := h.game.MenuOpen
 		snap.MenuOpen = &menu
+		if h.game.Debug != nil {
+			snap.Debug = buildDebugInfo(h.game.Debug)
+		}
 	}
 
 	if h.actor != nil {
@@ -642,8 +760,8 @@ func (h *Hub) buildLocked(now time.Time) Snapshot {
 			if st.Location != nil {
 				snap.Location = buildLocation(st.Location)
 			}
-			if st.TrackedContract != nil && st.TrackedContract.Details != nil {
-				snap.TrackedContract = buildContract(st.TrackedContract.Details)
+			if st.TrackedContract != nil && st.TrackedContract.Revision != 0 && h.contractDetails != nil {
+				snap.TrackedContract = buildContract(h.contractDetails)
 			}
 		}
 	}
@@ -705,6 +823,41 @@ func buildLocation(loc *telemetryv1.ActorLocation) *Location {
 		Jurisdiction: jur,
 		Armistice:    loc.ArmisticeZone,
 	}
+}
+
+func buildDebugInfo(d *telemetryv1.GameDebugInfo) *DebugInfo {
+	if d == nil {
+		return nil
+	}
+	fps := d.Fps
+	ft := d.FrameTimeMs
+	out := &DebugInfo{
+		FPS:         &fps,
+		FrameTimeMs: &ft,
+	}
+	if d.UniverseTimeUnixMs != 0 {
+		ut := d.UniverseTimeUnixMs
+		out.UniverseTimeMs = &ut
+	}
+	if d.ShardId != nil {
+		out.ShardID = cleanText(*d.ShardId)
+	}
+	if d.ShardName != nil {
+		out.ShardName = cleanText(*d.ShardName)
+	}
+	if d.Network != nil {
+		ping := d.Network.PingMs
+		loss := d.Network.PacketLossPercent
+		out.PingMs = &ping
+		out.PacketLossPct = &loss
+	}
+	if d.Server != nil {
+		sfps := d.Server.Fps
+		hitches := d.Server.HitchCount
+		out.ServerFPS = &sfps
+		out.ServerHitches = &hitches
+	}
+	return out
 }
 
 func buildContract(d *telemetryv1.ContractDetails) *Contract {

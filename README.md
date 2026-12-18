@@ -33,7 +33,7 @@ Get the latest build from [Releases](../../releases/latest):
 
 ### 2. Turn on telemetry in Star Citizen
 
-- **Alpha 5.0+ (PTU / LIVE):** add `server.game.telemetry.enabled=1` to your `user.cfg`.
+- **Alpha 5.0+ (PTU / LIVE):** enable **Game Telemetry** in **Options → Comms, FOIP, VR & Head Tracking** (at the bottom). The helper automatically reads the passphrase from your game profile (`attributes.xml`), or you can paste it into the helper window.
 - **Alpha 4.10.x:** set the Windows environment variable `GRPC_CLIENT_SERVER_ENABLED=true`.
 
 ### 3. Connect in your browser
@@ -60,6 +60,7 @@ Get the latest build from [Releases](../../releases/latest):
 - `--minimized`: start hidden in the system tray
 - `--headless`: run in CLI mode with no window or tray icon
 - `--mock`: emit simulated Star Citizen telemetry without launching the game
+- `--passphrase`: Star Citizen telemetry passphrase (defaults to `SC_TELEMETRY_PASSPHRASE`, saved override, or game profile `attributes.xml`)
 - `--no-auto-update`: disable automatic update checks
 - `--allow-origin=...`: comma-separated extra browser origins to allow, or `*`
 

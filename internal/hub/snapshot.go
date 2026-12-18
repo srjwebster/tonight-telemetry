@@ -100,6 +100,18 @@ type WeaponsSummary struct {
 	Noise      *uint32 `json:"noise"`
 }
 
+type DebugInfo struct {
+	FPS            *float32 `json:"fps"`
+	FrameTimeMs    *float32 `json:"frameTimeMs"`
+	PingMs         *float32 `json:"pingMs"`
+	PacketLossPct  *float32 `json:"packetLossPct"`
+	ServerFPS      *float32 `json:"serverFps"`
+	ServerHitches  *uint32  `json:"serverHitches"`
+	ShardID        *string  `json:"shardId"`
+	ShardName      *string  `json:"shardName"`
+	UniverseTimeMs *int64   `json:"universeTimeMs"`
+}
+
 // Snapshot is the stable, nullable JSON state pushed to the web app.
 // Never includes player names or raw internal tokens.
 type Snapshot struct {
@@ -107,6 +119,7 @@ type Snapshot struct {
 	HelperVersion   string          `json:"helperVersion"`
 	GameConnected   bool            `json:"gameConnected"`
 	SchemaWarning   *string         `json:"schemaWarning"`
+	AuthError       *string         `json:"authError"`
 	UpdatedAt       int64           `json:"updatedAt"`
 	GameState       *string         `json:"gameState"`
 	GameMode        *string         `json:"gameMode"`
@@ -123,6 +136,7 @@ type Snapshot struct {
 	Weapons         *WeaponsSummary `json:"weapons"`
 	Quantum         *Quantum        `json:"quantum"`
 	TrackedContract *Contract       `json:"trackedContract"`
+	Debug           *DebugInfo      `json:"debug"`
 }
 
 func (s Snapshot) semanticKey() string {
