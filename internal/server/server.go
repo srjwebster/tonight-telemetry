@@ -162,6 +162,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/detail/ws", s.handleDetailWS)
 	mux.HandleFunc("/system.css", s.handleSystemCSS)
 	mux.HandleFunc("/status", s.handleStatus)
+	mux.HandleFunc("/log-history", s.handleLogHistory)
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/update", s.handleUpdateState)
 	mux.HandleFunc("/update/check", s.handleUpdateCheck)
@@ -426,6 +427,30 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(s.hub.Snapshot())
+}
+
+func (s *Server) handleLogHistory(w http.ResponseWriter, r *http.Request) {
+	if !s.writeCORS(w, r) {
+		http.Error(w, "origin not allowed", http.StatusForbidden)
+		return
+	}
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	custom := strings.TrimSpace(r.URL.Query().Get("path"))
+	if custom == "" {
+		s.cfgMu.RLock()
+		custom = s.customCfgPath
+		s.cfgMu.RUnlock()
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(scconfig.ScanLogHistory(custom))
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {

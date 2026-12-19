@@ -279,7 +279,7 @@ func scanRootForChannels(root string) []string {
 }
 
 func isStarCitizenChannelDir(dir, name string) bool {
-	for _, marker := range []string{"Data.p4k", "Bin64", UserCfgName} {
+	for _, marker := range []string{"Data.p4k", "Bin64", UserCfgName, "Game.log"} {
 		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
 			return true
 		}

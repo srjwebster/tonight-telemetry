@@ -366,3 +366,69 @@ func TestPassphraseConfigEndpoints(t *testing.T) {
 		t.Fatalf("expected 200 on retry, got %d", retryRes.StatusCode)
 	}
 }
+
+func TestLogHistoryCORSAndEndpoint(t *testing.T) {
+	tmp := t.TempDir()
+	chDir := filepath.Join(tmp, "LIVE")
+	if err := os.MkdirAll(chDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logText := strings.Join([]string{
+		"<2026-12-10T16:48:00.000Z> Log started",
+		"<2026-12-10T16:48:01.000Z> [Trace] Environment:   PUB",
+		"<2026-12-10T16:55:00.000Z> [Notice] <SHUDEvent_OnNotification> Added notification \"Contract Complete: Routine Patrol: \" [1] to queue. New queue size: 1, MissionId: [aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa], ObjectiveId: []",
+		"<2026-12-10T16:55:01.000Z> [Notice] <MissionEnded> Received MissionEnded push message for: mission_id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa - mission_state MISSION_STATE_COMPLETED",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(chDir, "Game.log"), []byte(logText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := hub.New(&hub.MockSource{}, hub.Options{})
+	s := New(h, "127.0.0.1:2942", "127.0.0.1:2943", nil)
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	// Preflight from allowed hosted origin
+	preReq, _ := http.NewRequest(http.MethodOptions, ts.URL+"/log-history", nil)
+	preReq.Header.Set("Origin", "https://tonightintheverse.srjwebster.com")
+	preReq.Header.Set("Access-Control-Request-Private-Network", "true")
+	preRes, err := http.DefaultClient.Do(preReq)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	_ = preRes.Body.Close()
+	if preRes.StatusCode != http.StatusNoContent || preRes.Header.Get("Access-Control-Allow-Origin") != "https://tonightintheverse.srjwebster.com" {
+		t.Fatalf("unexpected preflight response: status=%d cors=%q", preRes.StatusCode, preRes.Header.Get("Access-Control-Allow-Origin"))
+	}
+
+	// Disallowed origin rejected
+	badReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/log-history", nil)
+	badReq.Header.Set("Origin", "https://evil.example.net")
+	badRes, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("bad origin GET: %v", err)
+	}
+	_ = badRes.Body.Close()
+	if badRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for disallowed origin, got %d", badRes.StatusCode)
+	}
+
+	// Allowed GET with custom path
+	okReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/log-history?path="+tmp, nil)
+	okReq.Header.Set("Origin", "https://tonightintheverse.srjwebster.com")
+	okRes, err := http.DefaultClient.Do(okReq)
+	if err != nil {
+		t.Fatalf("allowed GET: %v", err)
+	}
+	defer okRes.Body.Close()
+	if okRes.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", okRes.StatusCode)
+	}
+	var payload map[string]any
+	if err := json.NewDecoder(okRes.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if int(payload["pubLogs"].(float64)) < 1 {
+		t.Fatalf("expected pubLogs >= 1, got %v", payload["pubLogs"])
+	}
+}
