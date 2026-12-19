@@ -8,7 +8,8 @@
 <style>
 body { margin: 0; padding: var(--space-4); }
 .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); }
-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); padding-bottom: var(--space-3); border-bottom: var(--rule-hairline) solid var(--line); }
+header { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: var(--rule-hairline) solid var(--line); }
+.masthead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .meta-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .raw-pre { margin: 0; padding: var(--space-3); background: var(--surface-inset); border: var(--rule-hairline) solid var(--line); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 12px; line-height: 1.5; overflow: auto; max-height: 55vh; white-space: pre; }
 .unknown-table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -23,8 +24,15 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
 <body class="tv">
 <div class="wrap">
   <header>
-    <span class="tv-wordmark">Tonight in the Verse</span>
-    <span class="tv-label tv-num">Raw telemetry · /detail</span>
+    <div class="masthead">
+      <span class="tv-wordmark">Tonight in the Verse</span>
+      <span class="tv-label tv-num">Raw telemetry · /detail</span>
+    </div>
+    <nav class="tv-contents" aria-label="App mode">
+      <button class="tv-button tv-button--link" id="navPlannerBtn" type="button">Planner</button>
+      <a href="/">Telemetry</a>
+      <a href="/detail" aria-current="page">Raw telemetry</a>
+    </nav>
   </header>
 
   <section class="tv-panel">
@@ -76,6 +84,12 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   var rawPre = document.getElementById('rawPre');
   var pauseBtn = document.getElementById('pauseBtn');
   var copyBtn = document.getElementById('copyBtn');
+  var navPlannerBtn = document.getElementById('navPlannerBtn');
+  navPlannerBtn.addEventListener('click', function () {
+    if (typeof window.tvOpenPlanner === 'function') { window.tvOpenPlanner(); }
+    else if (typeof window.tvOpenSite === 'function') { window.tvOpenSite(); }
+    else { window.location.href = '/'; }
+  });
   var unknownCount = document.getElementById('unknownCount');
   var unknownEmpty = document.getElementById('unknownEmpty');
   var unknownTable = document.getElementById('unknownTable');

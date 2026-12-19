@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -218,6 +219,36 @@ func RunGUI(ctx context.Context, cancel context.CancelFunc, h *hub.Hub, u *updat
 
 		_ = w.Bind("tvOpenPlanner", func() {
 			w.Dispatch(func() { w.Navigate(siteURL) })
+		})
+		_ = w.Bind("tvOpenTelemetry", func() {
+			w.Dispatch(func() { w.Navigate(localURL) })
+		})
+		_ = w.Bind("tvOpenDetail", func() {
+			w.Dispatch(func() { w.Navigate(strings.TrimRight(localURL, "/") + "/detail") })
+		})
+		_ = w.Bind("tvGetUpdateState", func() any {
+			if u == nil {
+				return nil
+			}
+			return u.State()
+		})
+		_ = w.Bind("tvCheckUpdates", func() bool {
+			if u == nil {
+				return false
+			}
+			go func() {
+				_ = u.Check(ctx)
+			}()
+			return true
+		})
+		_ = w.Bind("tvApplyUpdate", func() bool {
+			if u == nil {
+				return false
+			}
+			go func() {
+				_ = u.Apply(ctx)
+			}()
+			return true
 		})
 		_ = w.Bind("tvOpenSite", func() { openBrowser(siteURL) })
 		_ = w.Bind("tvHideToTray", func() { hideWindow() })

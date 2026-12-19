@@ -8,7 +8,8 @@
 <style>
 body { margin: 0; padding: var(--space-4); }
 .wrap { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); }
-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); padding-bottom: var(--space-3); border-bottom: var(--rule-hairline) solid var(--line); }
+header { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: var(--rule-hairline) solid var(--line); }
+.masthead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); }
 .tv-panel--stanton { border-top: var(--rule-edition) solid var(--edition-stanton); }
 .tv-panel--pyro { border-top: var(--rule-edition) solid var(--edition-pyro); }
 .tv-panel--nyx { border-top: var(--rule-edition) solid var(--edition-nyx); }
@@ -35,8 +36,16 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
 <body class="tv">
 <div class="wrap">
   <header>
-    <span class="tv-wordmark">Tonight in the Verse</span>
-    <span class="tv-label tv-num" id="verLabel">Telemetry helper</span>
+    <div class="masthead">
+      <span class="tv-wordmark">Tonight in the Verse</span>
+      <span class="tv-label tv-num" id="verLabel">Telemetry helper</span>
+    </div>
+    <nav class="tv-contents" aria-label="App mode">
+      <button class="tv-button tv-button--link" id="navPlannerBtn" type="button">Planner</button>
+      <a href="/" aria-current="page">Telemetry</a>
+      <a href="/detail">Raw telemetry</a>
+      <button class="tv-button tv-button--link" id="navHideBtn" type="button" hidden>Hide to tray</button>
+    </nav>
   </header>
 
   <section class="tv-panel" id="panel">
@@ -69,8 +78,22 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
     <p class="tv-small tv-muted" id="schemaWarn" hidden></p>
 
     <div class="tv-actions">
-      <button class="tv-button tv-button--primary" id="openSiteBtn" type="button">Open Tonight in the Verse</button>
+      <button class="tv-button tv-button--primary" id="openSiteBtn" type="button">Open Planner mode</button>
       <button class="tv-button" id="hideBtn" type="button" hidden>Hide to tray</button>
+    </div>
+  </section>
+
+  <section class="tv-panel">
+    <div class="tv-panel__head">
+      <span class="tv-label">App updates</span>
+      <span class="tv-tag" id="updateBadge" hidden>Update ready</span>
+    </div>
+    <div class="update-box">
+      <p class="tv-small tv-muted" id="updateStatus">Checking for updates...</p>
+      <div class="tv-actions">
+        <button class="tv-button" id="checkUpdateBtn" type="button">Check for updates</button>
+        <button class="tv-button tv-button--primary" id="applyUpdateBtn" type="button" hidden>Update now</button>
+      </div>
     </div>
   </section>
 
@@ -130,19 +153,16 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   </details>
 
   <details class="tv-disclosure">
-    <summary>Connection &amp; update details</summary>
+    <summary>Connection &amp; update settings</summary>
     <div class="update-box">
       <p class="tv-small tv-muted">
         Reading Star Citizen on <code>{{GAME_ADDR}}</code> and serving browser updates on <code>ws://{{LISTEN_ADDR}}/ws</code>.
       </p>
-      <p class="tv-small tv-muted" id="updateStatus">Checking for updates...</p>
       <label class="tv-check auto-check">
         <input type="checkbox" id="autoUpdateBox" checked>
         Download and apply updates automatically
       </label>
       <div class="tv-actions">
-        <button class="tv-button" id="checkUpdateBtn" type="button">Check for updates</button>
-        <button class="tv-button" id="applyUpdateBtn" type="button" hidden>Update now</button>
         <a class="tv-button" href="/detail">Raw telemetry</a>
       </div>
     </div>
@@ -158,6 +178,8 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
 (function () {
   var SITE_URL = {{SITE_URL_JSON}};
   var openBtn = document.getElementById('openSiteBtn');
+  var navPlannerBtn = document.getElementById('navPlannerBtn');
+  var navHideBtn = document.getElementById('navHideBtn');
   var hideBtn = document.getElementById('hideBtn');
   var quitBtn = document.getElementById('quitBtn');
   var panel = document.getElementById('panel');
@@ -182,6 +204,7 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   var passClearBtn = document.getElementById('passClearBtn');
   var passRetryBtn = document.getElementById('passRetryBtn');
   var passNote = document.getElementById('passNote');
+  var updateBadge = document.getElementById('updateBadge');
   var updateStatus = document.getElementById('updateStatus');
   var autoUpdateBox = document.getElementById('autoUpdateBox');
   var checkUpdateBtn = document.getElementById('checkUpdateBtn');
@@ -196,14 +219,18 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   var refreshCfgBtn = document.getElementById('refreshCfgBtn');
   var setupNote = document.getElementById('setupNote');
 
-  openBtn.addEventListener('click', function () {
+  function goPlanner() {
     if (typeof window.tvOpenPlanner === 'function') { window.tvOpenPlanner(); }
     else if (typeof window.tvOpenSite === 'function') { window.tvOpenSite(); }
     else { window.open(SITE_URL, '_blank', 'noopener,noreferrer'); }
-  });
+  }
+  openBtn.addEventListener('click', goPlanner);
+  navPlannerBtn.addEventListener('click', goPlanner);
   if (typeof window.tvHideToTray === 'function') {
     hideBtn.hidden = false;
+    navHideBtn.hidden = false;
     hideBtn.addEventListener('click', function () { window.tvHideToTray(); });
+    navHideBtn.addEventListener('click', function () { window.tvHideToTray(); });
   }
   if (typeof window.tvQuit === 'function') {
     quitBtn.hidden = false;
@@ -318,19 +345,32 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
     autoUpdateBox.checked = !!u.autoUpdate;
     if (u.updating) {
       updateStatus.textContent = 'Downloading and verifying v' + (u.availableVersion || '') + '...';
+      updateBadge.hidden = false;
+      updateBadge.className = 'tv-tag tv-tag--caution';
+      updateBadge.textContent = 'Updating';
       applyUpdateBtn.hidden = true;
     } else if (u.availableVersion) {
       updateStatus.textContent = 'Version v' + u.availableVersion + ' is ready.';
+      updateBadge.hidden = false;
+      updateBadge.className = 'tv-tag tv-tag--ok';
+      updateBadge.textContent = 'v' + u.availableVersion + ' ready';
       applyUpdateBtn.hidden = false;
       applyUpdateBtn.textContent = 'Update to v' + u.availableVersion;
     } else if (u.checking) {
       updateStatus.textContent = 'Checking for updates...';
+      updateBadge.hidden = true;
       applyUpdateBtn.hidden = true;
     } else if (u.error) {
       updateStatus.textContent = u.error;
+      updateBadge.hidden = false;
+      updateBadge.className = 'tv-tag tv-tag--danger';
+      updateBadge.textContent = 'Check failed';
       applyUpdateBtn.hidden = true;
     } else {
       updateStatus.textContent = 'Up to date (v' + (u.currentVersion || '') + ').';
+      updateBadge.hidden = false;
+      updateBadge.className = 'tv-tag';
+      updateBadge.textContent = 'Up to date';
       applyUpdateBtn.hidden = true;
     }
   }
@@ -343,7 +383,11 @@ footer { display: flex; justify-content: space-between; align-items: center; fle
   });
   applyUpdateBtn.addEventListener('click', function () {
     updateStatus.textContent = 'Downloading update...';
-    fetch('/update/apply', { method: 'POST' }).then(function (r) { return r.ok ? r.json() : null; }).then(renderUpdate).catch(function () {});
+    fetch('/update/apply', { method: 'POST' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (u) {
+      renderUpdate(u);
+      setTimeout(pollUpdate, 1500);
+      setTimeout(pollUpdate, 3500);
+    }).catch(function () {});
   });
   autoUpdateBox.addEventListener('change', function () {
     fetch('/update/auto', {
